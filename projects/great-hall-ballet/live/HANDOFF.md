@@ -168,3 +168,4 @@ The approach holds. A WebAssembly build of the current `show.hpp` gave the same 
 
 Test with a show that has run for more than 10 minutes, and with `exit`, `begin` and `moonwalk`.
 
+**WebMCP.** Both ballet pages now offer `ballet_list_moves`, `ballet_get_stage` and `ballet_perform` (`offerTools` in `web/voice.js`). Checked in Chrome 159 with `--enable-features=WebMCP,WebMCPTesting`. There, `modelContext.executeTool(tool, input)` takes the input itself, e.g. `{ text: 'Everyone spin' }`. `verify_live_stage.mjs` wraps it as `{ inputArguments: '{}' }`, which only works for tools without input: test `lodge_show_say` with a real text.
