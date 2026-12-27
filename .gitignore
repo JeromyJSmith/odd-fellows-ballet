@@ -8,5 +8,16 @@ projects/*/out/
 projects/*/clips/
 projects/**/scratch/
 projects/**/render
-projects/**/.film-build
+projects/**/render-metal
+projects/**/*.metallib
+projects/**/.film-build*
 projects/**/.build.*
+projects/**/hall.bin
+projects/**/live/bin/
+node_modules/
+.env
+projects/**/live/voice/*.mp3
+.claude-login
+projects/**/live/.show.pid
+projects/**/live/ideas.json
+.env.*

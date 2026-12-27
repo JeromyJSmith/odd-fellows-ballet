@@ -7,16 +7,19 @@
   ./film render ferry           render the MP4, frames in parallel
   ./film verify ferry           prove parallel frames equal serial frames
   ./film doctor                 check the tools this needs
+
+Add --metal to preview, render or verify for projects that have a Metal port.
 """
-import argparse, hashlib, json, os, re, shutil, subprocess as sp, sys, threading, time
+import argparse, hashlib, json, os, re, shutil, subprocess as sp, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 UPSTREAM = ROOT / "cpp-3d-styles-main"
 PROJECTS = ROOT / "projects"
-BUILD_INPUTS = {".cpp", ".cc", ".cxx", ".c", ".hpp", ".hh", ".h", ".inc", ".mm", ".sh"}
+BUILD_INPUTS = {".cpp", ".cc", ".cxx", ".c", ".hpp", ".hh", ".h", ".inc", ".mm", ".metal", ".sh"}
 STYLE_FRAMES = 144
+METAL_MIN_PSNR = 45  # dB per frame against the C++ renderer; below this a port has drifted
 BUFFER_BYTES = 4 << 30  # finished frames allowed to wait for the encoder
 
 
@@ -25,7 +28,7 @@ def library(*args):
 
 
 class Project:
-    def __init__(self, name):
+    def __init__(self, name, metal=False):
         if not re.fullmatch(r"[\w.-]+", name) or name in (".", ".."):
             sys.exit("Use a plain project name, such as ferry.")
         self.dir = PROJECTS / name
@@ -34,23 +37,26 @@ class Project:
             sys.exit(f"No project at {self.dir}. Create one with: ./film new 503 {name}")
         self.id = json.loads((self.dir / "recipe.json").read_text())["id"]
         self.src = self.dir / "src" / self.id[:-1]
-        self.exe = self.src / "render"
+        self.script = "build-metal.sh" if metal else "build.sh"
+        self.exe = self.src / ("render-metal" if metal else "render")
+        if metal and not (self.src / self.script).is_file():
+            sys.exit(f"{name} has no Metal port. Drop --metal to use the C++ renderer.")
         self.out = self.dir / "out"
 
     def build(self):
-        """Run the style's own build.sh, unless no source has changed."""
+        """Run the project's build script, unless no source has changed."""
         h = hashlib.sha256(sp.check_output(["clang++", "--version"]))
         for f in sorted(self.src.rglob("*")):
             rel = f.relative_to(self.src)
             if f.suffix in BUILD_INPUTS and f.is_file() and not f.name.startswith("._") \
                     and not any(p == "scratch" or p.startswith(".build") for p in rel.parts):
                 h.update(f"{rel}\0".encode() + hashlib.sha256(f.read_bytes()).digest())
-        stamp = self.src / ".film-build"
+        stamp = self.src / (".film-build-metal" if self.script == "build-metal.sh" else ".film-build")
         if self.exe.is_file() and stamp.is_file() and stamp.read_text() == h.hexdigest():
             return 0.0
         (self.src / "scratch").mkdir(exist_ok=True)  # some build scripts link into it
         t = time.perf_counter()
-        r = sp.run(["bash", "build.sh"], cwd=self.src, capture_output=True, text=True)
+        r = sp.run(["bash", self.script], cwd=self.src, capture_output=True, text=True)
         if r.returncode or not self.exe.is_file():
             sys.exit(f"Build failed.\n{r.stdout}{r.stderr}")
         stamp.write_text(h.hexdigest())
@@ -135,6 +141,11 @@ def size(a):
     return a.width, a.width * 9 // 16
 
 
+def split(a):
+    """Processes and frames per process. The Metal renderer overlaps its own frames, so one process is best."""
+    return (1, a.frames) if a.metal else (a.jobs, a.chunk)
+
+
 def new(a):
     dest = PROJECTS / a.name
     if not re.fullmatch(r"\w[\w.-]*", a.name):
@@ -151,7 +162,7 @@ def new(a):
 
 
 def preview(a):
-    p, (w, h) = Project(a.project), size(a)
+    p, (w, h) = Project(a.project, a.metal), size(a)
     if not re.fullmatch(r"\d+(,\d+)*", a.frames):
         sys.exit("List frames like 0,72,143")
     p.build()
@@ -169,7 +180,7 @@ def preview(a):
 
 
 def render(a):
-    p, (w, h) = Project(a.project), size(a)
+    p, (w, h) = Project(a.project, a.metal), size(a)
     built = p.build()
     p.out.mkdir(exist_ok=True)
     dest = p.out / f"{a.output or p.name + ('-draft' if a.draft else '')}.mp4"
@@ -181,7 +192,7 @@ def render(a):
                           "-g", 24, "-colorspace", "bt709", "-color_trc", "bt709", "-color_primaries", "bt709",
                           "-movflags", "+faststart", part), stdin=sp.PIPE)
     try:
-        for data in frames(p, w, h, a.start, a.frames, a.jobs, a.chunk):
+        for data in frames(p, w, h, a.start, a.frames, *split(a)):
             enc.stdin.write(data)
         enc.stdin.close()
         if enc.wait():
@@ -202,7 +213,7 @@ def render(a):
 
 
 def verify(a):
-    p, (w, h) = Project(a.project), size(a)
+    p, (w, h) = Project(a.project, a.metal), size(a)
     p.build()
     took, sums = [], []
     for jobs, chunk in ((1, a.frames), (a.jobs, a.chunk)):
@@ -214,6 +225,29 @@ def verify(a):
         sys.exit(f"DIFFERENT: {len(bad)} frames change when rendered in parallel, first {bad[0]}. "
                  f"This scene carries state between frames; render it with --jobs 1 --chunk {a.frames}.")
     print(f"IDENTICAL: {a.frames} frames  serial {took[0]:.1f}s  parallel {took[1]:.1f}s  {took[0] / took[1]:.1f}x")
+    if a.metal:
+        compare(a, p, w, h)
+
+
+def compare(a, metal, w, h):
+    """Metal cannot match C++ bit for bit, so check how close each frame is."""
+    cpu = Project(a.project)
+    cpu.build()
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, p, plan in (("cpu", cpu, (a.jobs, a.chunk)), ("metal", metal, split(a))):
+            with open(f"{tmp}/{name}", "wb") as out:
+                out.writelines(frames(p, w, h, a.start, a.frames, *plan))
+        raw = ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-i"]
+        sp.run(["ffmpeg", "-v", "error", "-nostdin", *raw, "cpu", *raw, "metal", "-lavfi", "psnr=stats_file=log",
+                "-f", "null", "-"], cwd=tmp, check=True)
+        scores = [float(x) for x in re.findall(r"psnr_avg:(\S+)", Path(tmp, "log").read_text())]
+    if len(scores) != a.frames:
+        sys.exit(f"Compared {len(scores)} frames, expected {a.frames}.")
+    low = min(scores)
+    line = f"Metal against C++: lowest PSNR {low:.1f} dB at frame {a.start + scores.index(low)}"
+    if low < METAL_MIN_PSNR:
+        sys.exit(f"DIFFERENT: {line}, limit {METAL_MIN_PSNR}")
+    print(f"CLOSE: {line}")
 
 
 def doctor(_):
@@ -250,6 +284,7 @@ def main():
         s.add_argument("project")
         s.add_argument("--width", type=int, default=width, help="divisible by 32; height is 16:9")
         s.add_argument("--jobs", type=positive, default=os.cpu_count(), help="renderer processes")
+        s.add_argument("--metal", action="store_true", help="use the project's Metal port")
 
     def span(s):
         s.add_argument("--start", type=int, default=0)

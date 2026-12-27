@@ -18,6 +18,24 @@ Build time is extra: 1 to 6 s, and only when a source file changes.
 
 The raw frames were byte-identical for all three. For all 630 styles, sampled small frames drawn alone matched the same frames drawn in sequence (`tests/sweep_independence.py`).
 
+## Metal port of string-ballet (39d)
+
+Measured 27 December 2026 on the same machine. 144 frames, no encoding, C++ on 16 processes against one Metal process. Medians of three runs; 4K is one run.
+
+| Size | C++, all cores | Metal | Gain |
+| --- | ---: | ---: | ---: |
+| 1024 x 576 | 2.19 s | 0.48 s | 4.6x |
+| 1920 x 1080 | 7.02 s | 1.04 s | 6.7x |
+| 3840 x 2160 | 29.2 s | 3.5 s | 8.2x |
+
+With encoding, `./film render string-ballet` takes 2.6 s and `--metal` 0.8 s at 1024 x 576; 8.3 s and 1.8 s at 1920 x 1080. Repeat the table with `python3 tests/bench_metal.py`.
+
+- **Split.** Building the scene takes about 1 ms of a 163 ms C++ frame, so it stays in C++. Raster, shadows, shading, lens blur and print run on the GPU (`projects/string-ballet/src/39/metal/`).
+- **Shared code.** `material.hpp` and `pigment.hpp` compile into both renderers, so poses, geometry, lights and materials need one edit. Changes to raster, `shade`, `ao`, `resolve` or `print` must be made in both.
+- **Pixels.** At 1024 x 576, 98.8% match C++ exactly and 99.7% are within 2 levels of 255. The worst frame is 53.5 dB PSNR. About 0.01% differ by more than 16, mostly single pixels on edges.
+- **Repeatable.** Metal output is byte-identical between runs and frame ranges on this machine. `./film verify string-ballet --metal` checks that and the distance from C++.
+- **Other takes.** The port also draws 39a, 39b and 39c (lowest frame 56.8 dB), because they share this source folder. Other sources need their own port.
+
 ## What did nothing
 
 Single-renderer times against upstream's own flags:
@@ -40,5 +58,5 @@ Most of these also changed the pixels, so `film` keeps each style's own flags. E
 
 1. **Preview smaller.** Half width is a quarter of the pixels.
 2. **Profile the one slow film you care about.** Skip work with bounds, and cache scene setup that never changes.
-3. **Port that film's per-pixel shading to Metal.** The best route for another large step. Estimate 5 to 15x over all CPU cores for simple per-pixel styles, less for others; nobody has measured this repo. Share one header between C++ and Metal, and keep the C++ version as the reference. Metal has no `double`, and pixels will not match exactly.
+3. **Port that film's per-pixel shading to Metal.** Use string-ballet as the pattern. Keep the C++ version as the reference.
 4. **Avoid denoisers, upscalers and frame interpolation for finals.** They can remove or invent grain, scratches and print texture.

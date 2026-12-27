@@ -1,0 +1,1 @@
+{"name":"live-ballet","private":true,"type":"module","description":"Guest room for the live ballet. The show itself needs no packages.","dependencies":{"@livekit/rtc-ffi-bindings":"0.18.0","@livekit/rtc-node":"^1.2.4","livekit-client":"^2.26.3"}}

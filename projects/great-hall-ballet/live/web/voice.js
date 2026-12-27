@@ -1,0 +1,48 @@
+// What both pages share: the announcer, and the buttons. Add a button here for every new move; open pages pick it up within a minute.
+// Plays the announcer's recorded lines, one after another. Browsers allow sound only after a click.
+export function createVoice({ headers = () => ({}), url = '/voice/' } = {}) {
+  let ctx = null, on = false, end = 0; const clips = new Map();
+  const load = name => { if (!clips.has(name)) clips.set(name, fetch(`${url}${name}.mp3`, { headers: headers() }).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }).then(b => ctx.decodeAudioData(b)).catch(() => { clips.delete(name); return null; })); return clips.get(name); };
+  return {
+    get on() { return on; }, played: 0,
+    async set(v) { on = v; if (on) { ctx ??= new AudioContext(); await ctx.resume(); } else await ctx?.suspend(); },
+    async say(names) {
+      if (!on || end - ctx.currentTime > 1.5) return; // already talking: let this one go
+      const buffers = (await Promise.all(names.map(load))).filter(Boolean); if (!on) return;
+      const tune = names.at(-1) === 'piano' ? buffers.at(-1) : null;
+      for (const b of buffers) { const s = ctx.createBufferSource(); s.buffer = b; s.connect(ctx.destination); const at = Math.max(end, ctx.currentTime); s.start(at); end = at + Math.min(b.duration, b === tune ? 3 : 99) + .05; /* the piano's tune plays on under the next lines */ this.played++; }
+    },
+  };
+}
+
+// [heading, buttons]. A button is what it says, or [label, what it says]. test.mjs checks that the dancers know every one of them.
+export const BUTTONS = [
+  ['Who is on stage', [['Bring on the guys', 'Bring on the guys'], ['Bring on the ballerinas', 'Bring on the ballerinas'], ['Everybody change', 'Everybody change'], ['Duncan changes', 'Duncan, change'], ['David changes', 'David, change'], ['Jero changes', 'Jero, change']]],
+  ['All together', ['Dance', 'Stack three high', ['Two high', 'Stack two high'], 'Get down', 'Can-can', 'Leap across the stage', ['Circle', 'Make a circle'], 'Swap places', 'Stadium wave', 'Gather', ['Spread out', 'Spread out'], 'Line up', ['Finale', 'Finale']]],
+  ['In pairs', ['Give us each a ballerina', 'Waltz', 'Twirl your ballerina', 'Lift your ballerina', 'Dip your ballerina', 'Dance in pairs', ['Duncan and David dance', 'Duncan dances with David'], ['David and Jero dance', 'David dances with Jero'], ['Jero and Duncan dance', 'Jero dances with Duncan'], ['Partners leave', 'Partners leave']]],
+  ['Snow', ['Let it snow', 'Build a snowman', 'Dance with the snowman', 'Put a tutu on the snowman', ['Take his tutu off', "Take off the snowman's tutu"], 'Melt the snowman', 'Stop snowing']],
+  ['Piano and donkey', ['Bring on the piano', 'Send the piano away', 'David rides a donkey', 'Duncan rides a donkey', 'Jero rides a donkey']],
+  ['Lights', ['Disco lights', 'Disco off', 'Normal lights', 'Red light', 'Orange light', 'Gold light', 'Green light', 'Teal light', 'Blue light', 'Purple light', 'Pink light', ['Dim', 'Dim the lights'], ['Bright', 'Brighter lights'], 'Blackout', 'Lights on', 'Rose petals']],
+  ['Costumes', ['Put on tutus', 'Take off the tutus', 'Red dresses', 'Blue dresses', 'Gold dresses', 'Pink dresses', 'Green dresses', 'White dresses']],
+  ['Camera and speed', ['Close-up', ['Duncan close-up', 'Close-up on Duncan'], ['David close-up', 'Close-up on David'], ['Jero close-up', 'Close-up on Jero'], 'Wide shot', 'Side view', ['From above', 'From above'], 'Orbit', 'Normal camera', 'Slow motion', 'Faster', 'Normal speed']],
+  ['Show', ['Stop', ['Everything back to normal', 'Back to normal'], ['Only move when asked', 'Stop improvising'], ['Improvise in between', 'Start improvising']]],
+];
+export const WHO = ['Everyone', 'Duncan', 'David', 'Jero', 'Snowman']; // Duncan is the gold ballerina, David teal, Jero violet
+export const SOLO = ['spin', ['spin 5 times', 'spin five times'], 'jump', ['jump high', 'jump high'], 'backflip', 'front flip', 'kick', 'clap', 'wave', 'arms up', ['plié', 'plie'], ['arabesque', 'arabesque'], 'bow', 'curtsey', 'nod', ['shake head', 'shake your head'], 'shrug', 'blow a kiss', 'freeze', 'fall asleep', 'wake up', 'step left', 'step right', ['to the middle', 'go to the middle'], 'step forward', 'step back'];
+export const words = b => Array.isArray(b) ? b : [b, b];
+/** Draws every button into box, and draws them again when this file changes, so an open page never needs a reload. */
+export function drawButtons(box, say) {
+  let who = WHO[0], seen = null;
+  const el = (tag, text, more) => Object.assign(document.createElement(tag), { textContent: text }, more), button = (text, go) => el('button', text, { type: 'button', onclick: go });
+  const draw = (groups, people, solo) => {
+    box.replaceChildren(el('style', '.set{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.set h2{flex-basis:100%;margin:0;font-size:15px;font-weight:600;color:#c9aa9e}.set button{font-size:15px}.set [aria-pressed=true]{background:#e8a53b;color:#1b0a10}'));
+    const set = (title, list) => { const s = el('section', '', { className: 'set' }); s.append(el('h2', title), ...list); box.append(s); };
+    for (const [title, list] of groups) set(title, list.map(b => { const [l, t] = words(b); return button(l, () => say(t)); }));
+    const picks = people.map(p => { const b = button(p, () => { who = p; for (const x of picks) x.setAttribute('aria-pressed', x === b); }); b.setAttribute('aria-pressed', p === who); return b; });
+    set('Moves: who does them?', picks); set('Now pick the move', solo.map(b => { const [l, t] = words(b); return button(l, () => say(`${who} ${t}`)); }));
+  };
+  draw(BUTTONS, WHO, SOLO);
+  setInterval(async () => { if (document.hidden) return; try {
+    const r = await fetch('/voice.js', { cache: 'no-store' }), text = await r.text(); if (!r.ok || text === seen) return;
+    if (seen !== null) { const m = await import(`/voice.js?${Date.now()}`); draw(m.BUTTONS, m.WHO, m.SOLO); } seen = text; } catch { } }, 30000);
+}

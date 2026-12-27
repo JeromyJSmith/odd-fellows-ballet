@@ -1,0 +1,61 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Direct the ballet</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;background:#0b0408;color:#f4e6d8;font:17px/1.45 ui-rounded,system-ui,sans-serif;display:grid;align-content:start;justify-items:center;gap:14px;padding:12px}
+main{width:min(100%,1100px);display:grid;gap:12px}
+#wall{position:relative;aspect-ratio:2.32;background:#000;border-radius:10px;overflow:hidden}video{width:100%;height:100%;display:block}
+#off{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:14px}
+form{display:flex;gap:8px}input{flex:1;min-width:0;font:inherit;font-size:18px;padding:13px;border-radius:10px;border:1px solid #6b3442;background:#1b0a10;color:inherit}
+button{font:inherit;min-height:46px;border:1px solid #6b3442;background:#2a1018;color:inherit;border-radius:10px;padding:8px 14px;cursor:pointer}
+form button{background:#a5203b;border-color:#a5203b;font-weight:600}#mic[aria-pressed=true]{background:#e8a53b;color:#1b0a10}
+:focus-visible{outline:2px solid #e8a53b;outline-offset:2px}#ideas{display:flex;flex-wrap:wrap;gap:8px}
+[hidden]{display:none!important}#reply{margin:0;font-size:19px;min-height:1.5em}#house{margin:0;color:#c9aa9e}
+#ideas .new{border-color:#e8a53b}
+#claude{margin:0;color:#e8a53b;min-height:1.5em}
+</style>
+<main><div id="wall"><video id="v" autoplay playsinline muted></video><div id="off">Finding your seat…</div></div>
+<p id="reply" role="status">Tell the dancers what to do.</p>
+<form id="door" hidden><input id="code" maxlength="40" autocomplete="off" autocapitalize="characters" aria-label="Entry code" placeholder="Entry code"><button>Join</button></form>
+<form id="ask"><input id="say" maxlength="200" autocomplete="off" aria-label="Your request" placeholder="Stack three high"><button type="button" id="mic" hidden aria-pressed="false">Talk</button><button>Send</button></form>
+<div id="ideas"></div><div id="moves"></div><div><button id="sound" aria-pressed="false">Turn sound on</button></div><p id="claude" aria-live="polite"></p><p id="house"></p></main>
+<script type="module">
+import { Room, RoomEvent } from './livekit-client.mjs';
+import { createVoice, drawButtons } from './voice.js';
+const voice = window.voice = createVoice({ headers: () => ({ 'x-seat': seat }) });
+const $ = q => document.querySelector(q), room = window.room = new Room({ adaptiveStream: { pixelDensity: 'screen' } }), off = t => { $('#off').textContent = t; $('#off').style.display = t ? '' : 'none'; };
+const house = (g, w) => $('#house').textContent = `${g} watching${w ? `, ${w} waiting` : ''}${claude ? '. Claude is here: say “Claude, …” to talk to it' : ''}`; let claude = false, seats = 1, seat = '';
+room.on(RoomEvent.TrackSubscribed, t => { if (t.kind === 'video') { t.attach($('#v')); $('#v').play().catch(() => off('Tap to watch')); } });
+$('#v').onplaying = () => off(''); $('#off').onclick = () => $('#v').play();
+room.on(RoomEvent.DataReceived, (b, from) => {
+  if (from?.identity !== 'show') return;
+  const m = JSON.parse(new TextDecoder().decode(b));
+  if (m.type === 'ideas') return addIdeas(m.ideas);
+  if (m.type === 'voice') return voice.say(m.clips);
+  if (m.type === 'reply') $('#reply').textContent = m.text; else if (m.type === 'yours') $('#reply').textContent = 'This one is yours!';
+  else if (m.type === 'claude') $('#claude').textContent = `Claude: ${m.text}`;
+  else if (m.type === 'house') claude = !!m.claude, house(seats = m.guests, m.waiting); else if (m.type === 'now') house(seats, m.waiting);
+});
+let code = location.hash.slice(1); // a link can carry the code; it stays in the browser and out of server logs
+$('#door').onsubmit = e => { e.preventDefault(); code = $('#code').value.trim(); if (code) join(); };
+async function join() {
+  try { const r = await fetch('/join', { method: 'POST', body: JSON.stringify({ code }) }), j = await r.json();
+    $('#door').hidden = !j.needCode; $('#ask').hidden = !!j.needCode;
+    if (j.needCode) { off(j.error || 'Enter the code from your host.'); $('#code').focus(); return; }
+    if (!r.ok) throw new Error(j.error); seat = j.seat; addIdeas(j.ideas); await room.connect(j.url, j.token); }
+  catch (e) { off(`${e.message || 'No show right now'}. Trying again…`); setTimeout(join, 4000); }
+}
+room.on(RoomEvent.Reconnecting, () => off('Reconnecting…')).on(RoomEvent.Reconnected, () => off('')).on(RoomEvent.Disconnected, () => { off('The show has paused. Trying again…'); setTimeout(join, 3000); });
+const say = t => { if (room.state !== 'connected') return; $('#reply').textContent = 'Sending…'; fetch('/ask', { method: 'POST', body: JSON.stringify({ seat, text: t }) }).then(async r => { if (!r.ok) throw new Error((await r.json()).error); }).catch(e => $('#reply').textContent = e.message); };
+const fresh = new Set(), addIdeas = list => { for (const t of list ?? []) if (!fresh.has(t)) { fresh.add(t); const b = document.createElement('button'); b.type = 'button'; b.className = 'new'; b.textContent = t; b.onclick = () => say(t); $('#ideas').prepend(b); } while ($('#ideas').querySelectorAll('.new').length > 60) { const o = [...$('#ideas').querySelectorAll('.new')].at(-1); fresh.delete(o.textContent); o.remove(); } };
+$('#ask').onsubmit = e => { e.preventDefault(); const t = $('#say').value.trim(); if (t) say(t); $('#say').value = ''; };
+drawButtons($('#moves'), say);
+const Ear = window.SpeechRecognition || window.webkitSpeechRecognition; // the browser turns speech into text; it needs a secure page
+if (Ear && isSecureContext) {
+  const ear = new Ear(), mic = $('#mic'); mic.hidden = false; ear.lang = 'en-US'; ear.interimResults = false; let on = false;
+  ear.onresult = e => say(e.results[0][0].transcript); ear.onend = () => { on = false; mic.setAttribute('aria-pressed', false); mic.textContent = 'Talk'; };
+  ear.onerror = e => { if (e.error !== 'aborted') $('#reply').textContent = e.error === 'not-allowed' ? 'Allow the microphone to talk to them.' : 'I did not catch that. Try again.'; };
+  mic.onclick = () => { if (on) return ear.stop(); on = true; ear.start(); mic.setAttribute('aria-pressed', true); mic.textContent = 'Listening…'; };
+}
+$('#sound').onclick = async () => { await voice.set(!voice.on); $('#sound').setAttribute('aria-pressed', voice.on); $('#sound').textContent = voice.on ? 'Turn sound off' : 'Turn sound on'; if (voice.on) voice.say(['welcome']); };
+join();
+</script>
