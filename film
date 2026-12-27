@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Fast local runner for C++ 3D Styles projects.
+
+  ./film find "rain neon"       search the style library
+  ./film new 503 ferry          copy a style into projects/ferry
+  ./film preview ferry 76       render stills (PNG)
+  ./film render ferry           render the MP4, frames in parallel
+  ./film verify ferry           prove parallel frames equal serial frames
+  ./film doctor                 check the tools this needs
+"""
+import argparse, hashlib, json, os, re, shutil, subprocess as sp, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+UPSTREAM = ROOT / "cpp-3d-styles-main"
+PROJECTS = ROOT / "projects"
+BUILD_INPUTS = {".cpp", ".cc", ".cxx", ".c", ".hpp", ".hh", ".h", ".inc", ".mm", ".sh"}
+STYLE_FRAMES = 144
+BUFFER_BYTES = 4 << 30  # finished frames allowed to wait for the encoder
+
+
+def library(*args):
+    return sp.run([sys.executable, str(UPSTREAM / "styles.py"), *map(str, args)], cwd=ROOT).returncode
+
+
+class Project:
+    def __init__(self, name):
+        if not re.fullmatch(r"[\w.-]+", name) or name in (".", ".."):
+            sys.exit("Use a plain project name, such as ferry.")
+        self.dir = PROJECTS / name
+        self.name = name
+        if not (self.dir / "recipe.json").is_file():
+            sys.exit(f"No project at {self.dir}. Create one with: ./film new 503 {name}")
+        self.id = json.loads((self.dir / "recipe.json").read_text())["id"]
+        self.src = self.dir / "src" / self.id[:-1]
+        self.exe = self.src / "render"
+        self.out = self.dir / "out"
+
+    def build(self):
+        """Run the style's own build.sh, unless no source has changed."""
+        h = hashlib.sha256(sp.check_output(["clang++", "--version"]))
+        for f in sorted(self.src.rglob("*")):
+            rel = f.relative_to(self.src)
+            if f.suffix in BUILD_INPUTS and f.is_file() and not f.name.startswith("._") \
+                    and not any(p == "scratch" or p.startswith(".build") for p in rel.parts):
+                h.update(f"{rel}\0".encode() + hashlib.sha256(f.read_bytes()).digest())
+        stamp = self.src / ".film-build"
+        if self.exe.is_file() and stamp.is_file() and stamp.read_text() == h.hexdigest():
+            return 0.0
+        (self.src / "scratch").mkdir(exist_ok=True)  # some build scripts link into it
+        t = time.perf_counter()
+        r = sp.run(["bash", "build.sh"], cwd=self.src, capture_output=True, text=True)
+        if r.returncode or not self.exe.is_file():
+            sys.exit(f"Build failed.\n{r.stdout}{r.stderr}")
+        stamp.write_text(h.hexdigest())
+        return time.perf_counter() - t
+
+    def command(self, w, h, first, count):
+        return [str(self.exe), self.id[-1], *map(str, (w, h, first, count))]
+
+
+def frames(p, w, h, first, count, jobs, chunk):
+    """Yield RGB24 frames in order while `jobs` renderer processes work on small ranges."""
+    size = w * h * 3
+    window = max(2 * jobs * chunk, BUFFER_BYTES // size)
+    cv = threading.Condition()
+    ready, running, failure = {}, set(), []
+    state = {"next": first, "sent": first, "stop": False}
+    end = first + count
+
+    def work():
+        while True:
+            with cv:
+                cv.wait_for(lambda: state["stop"] or state["next"] >= end
+                            or state["next"] - state["sent"] < window)
+                if state["stop"] or state["next"] >= end:
+                    return
+                a = state["next"]
+                n = min(chunk, end - a)
+                state["next"] += n
+                proc = sp.Popen(p.command(w, h, a, n), cwd=p.src, stdout=sp.PIPE)
+                running.add(proc)
+            got = 0
+            while got < n:
+                data = proc.stdout.read(size)
+                if len(data) != size:
+                    break
+                with cv:
+                    ready[a + got] = data
+                    cv.notify_all()
+                got += 1
+            extra = proc.stdout.read(1) if got == n else b""
+            proc.stdout.close()
+            rc = proc.wait()
+            with cv:
+                running.discard(proc)
+                if (rc or got != n or extra) and not state["stop"]:
+                    failure.append(f"Renderer failed on frames {a}-{a + n - 1} "
+                                   f"(exit {rc}, {got} of {n} frames{', extra output' if extra else ''}).")
+                    state["stop"] = True
+                cv.notify_all()
+
+    workers = [threading.Thread(target=work, daemon=True) for _ in range(jobs)]
+    for t in workers:
+        t.start()
+    try:
+        for i in range(first, end):
+            with cv:
+                cv.wait_for(lambda: i in ready or failure)
+                if failure:
+                    raise RuntimeError(failure[0])
+                data = ready.pop(i)
+                state["sent"] = i + 1
+                cv.notify_all()
+            yield data
+    finally:
+        with cv:
+            state["stop"] = True
+            for proc in running:
+                proc.kill()
+            cv.notify_all()
+        for t in workers:
+            t.join()
+
+
+def ffmpeg(w, h, *rest):
+    return ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24",
+            "-s", f"{w}x{h}", "-framerate", "24", "-i", "pipe:0", *map(str, rest)]
+
+
+def size(a):
+    if a.width < 64 or a.width % 32:
+        sys.exit("Choose a width divisible by 32 and at least 64.")
+    return a.width, a.width * 9 // 16
+
+
+def new(a):
+    dest = PROJECTS / a.name
+    if not re.fullmatch(r"\w[\w.-]*", a.name):
+        sys.exit("Use a plain project name, such as ferry.")
+    if dest.exists():
+        sys.exit(f"{dest} already exists.")
+    PROJECTS.mkdir(exist_ok=True)
+    if library("extract", a.style, dest):
+        sys.exit(1)
+    # Apple clang 21 crashes while vectorising source 12 (styles 12a-12d).
+    if json.loads((dest / "recipe.json").read_text())["id"][:-1] == "12":
+        script = dest / "src/12/build.sh"
+        script.write_text(script.read_text().replace("-O3", "-O3 -fno-vectorize"))
+
+
+def preview(a):
+    p, (w, h) = Project(a.project), size(a)
+    if not re.fullmatch(r"\d+(,\d+)*", a.frames):
+        sys.exit("List frames like 0,72,143")
+    p.build()
+    p.out.mkdir(exist_ok=True)
+
+    def one(n):
+        data = b"".join(frames(p, w, h, n, 1, 1, 1))
+        dest = p.out / f"frame-{n:04}.png"
+        sp.run(ffmpeg(w, h, "-frames:v", 1, dest), input=data, check=True)
+        return dest
+
+    with ThreadPoolExecutor(a.jobs) as pool:
+        for dest in pool.map(one, dict.fromkeys(map(int, a.frames.split(",")))):
+            print(dest.relative_to(ROOT))
+
+
+def render(a):
+    p, (w, h) = Project(a.project), size(a)
+    built = p.build()
+    p.out.mkdir(exist_ok=True)
+    dest = p.out / f"{a.output or p.name + ('-draft' if a.draft else '')}.mp4"
+    part = dest.with_suffix(".part.mp4")
+    codec = (["-c:v", "h264_videotoolbox", "-q:v", 65] if a.draft else
+             ["-c:v", "libx264", "-tune", "film", "-preset", "fast", "-crf", a.crf])
+    t = time.perf_counter()
+    enc = sp.Popen(ffmpeg(w, h, "-an", "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", *codec,
+                          "-g", 24, "-colorspace", "bt709", "-color_trc", "bt709", "-color_primaries", "bt709",
+                          "-movflags", "+faststart", part), stdin=sp.PIPE)
+    try:
+        for data in frames(p, w, h, a.start, a.frames, a.jobs, a.chunk):
+            enc.stdin.write(data)
+        enc.stdin.close()
+        if enc.wait():
+            sys.exit(f"FFmpeg failed ({enc.returncode}).")
+    except (RuntimeError, BrokenPipeError) as e:
+        sys.exit(f"Render failed. {e}")
+    finally:
+        if enc.poll() is None:
+            enc.kill()
+            enc.wait()
+    n = int(sp.check_output(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "stream=nb_frames",
+                             "-of", "csv=p=0", part]))
+    if n != a.frames:
+        sys.exit(f"Encoded {n} frames, expected {a.frames}.")
+    part.replace(dest)
+    dt = time.perf_counter() - t
+    print(f"{dest.relative_to(ROOT)}  {n} frames {w}x{h}  build {built:.1f}s  render {dt:.1f}s  {n / dt:.1f} fps")
+
+
+def verify(a):
+    p, (w, h) = Project(a.project), size(a)
+    p.build()
+    took, sums = [], []
+    for jobs, chunk in ((1, a.frames), (a.jobs, a.chunk)):
+        t = time.perf_counter()
+        sums.append([hashlib.sha256(f).digest() for f in frames(p, w, h, a.start, a.frames, jobs, chunk)])
+        took.append(time.perf_counter() - t)
+    bad = [a.start + i for i, (x, y) in enumerate(zip(*sums)) if x != y]
+    if bad:
+        sys.exit(f"DIFFERENT: {len(bad)} frames change when rendered in parallel, first {bad[0]}. "
+                 f"This scene carries state between frames; render it with --jobs 1 --chunk {a.frames}.")
+    print(f"IDENTICAL: {a.frames} frames  serial {took[0]:.1f}s  parallel {took[1]:.1f}s  {took[0] / took[1]:.1f}x")
+
+
+def doctor(_):
+    ok = True
+    for tool in ("clang++", "ffmpeg", "ffprobe", "bash"):
+        path = shutil.which(tool)
+        ok &= bool(path)
+        print(f"{'ok ' if path else 'MISSING'} {tool} {path or ''}")
+    enc = sp.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout if shutil.which("ffmpeg") else ""
+    for name in ("libx264", "h264_videotoolbox"):
+        ok &= name in enc
+        print(f"{'ok ' if name in enc else 'MISSING'} encoder {name}")
+    ok &= (UPSTREAM / "styles.py").is_file()
+    print(f"{'ok ' if (UPSTREAM / 'styles.py').is_file() else 'MISSING'} style library")
+    sys.exit(not ok)
+
+
+def main():
+    top = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = top.add_subparsers(required=True, metavar="command")
+
+    def add(name, fn):
+        s = sub.add_parser(name)
+        s.set_defaults(fn=fn)
+        return s
+
+    def positive(s):
+        n = int(s)
+        if n < 1:
+            raise argparse.ArgumentTypeError("must be at least 1")
+        return n
+
+    def speed(s, width):
+        s.add_argument("project")
+        s.add_argument("--width", type=int, default=width, help="divisible by 32; height is 16:9")
+        s.add_argument("--jobs", type=positive, default=os.cpu_count(), help="renderer processes")
+
+    def span(s):
+        s.add_argument("--start", type=int, default=0)
+        s.add_argument("--frames", type=positive, default=STYLE_FRAMES)
+        s.add_argument("--chunk", type=positive, default=3, help="frames per process")
+
+    s = add("find", lambda a: sys.exit(library("find", a.words)))
+    s.add_argument("words")
+    s = add("show", lambda a: sys.exit(library("show", a.style) or library("code", a.style)))
+    s.add_argument("style")
+    s = add("new", new)
+    s.add_argument("style")
+    s.add_argument("name")
+    s = add("preview", preview)
+    speed(s, 1024)
+    s.add_argument("frames", help="such as 76 or 0,72,143")
+    s = add("render", render)
+    speed(s, 1024)
+    span(s)
+    s.add_argument("--draft", action="store_true", help="hardware encode to NAME-draft.mp4")
+    s.add_argument("--crf", type=int, default=15)
+    s.add_argument("--output", help="file name inside the project's out folder, without .mp4")
+    s = add("verify", verify)
+    speed(s, 256)
+    span(s)
+    add("doctor", doctor)
+    a = top.parse_args()
+    if getattr(a, "start", 0) < 0:
+        top.error("--start must be 0 or more")
+    if getattr(a, "output", None) and not re.fullmatch(r"\w[\w.-]*", a.output):
+        top.error("--output takes a plain file name")
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

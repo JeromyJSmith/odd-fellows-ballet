@@ -1,0 +1,12 @@
+.DS_Store
+._*
+__pycache__/
+# Upstream library, kept as downloaded: https://github.com/petergpt/cpp-3d-styles
+/cpp-3d-styles-main/
+# Build products
+projects/*/out/
+projects/*/clips/
+projects/**/scratch/
+projects/**/render
+projects/**/.film-build
+projects/**/.build.*
