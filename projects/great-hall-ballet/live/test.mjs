@@ -2,12 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync, mkdtempSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { existsSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { clean, direct, label, lines } from './director.mjs';
-const bin = join(dirname(fileURLToPath(import.meta.url)), process.env.LIVE_BIN || 'bin');
+import { EXTRA, clean, direct, label, lines } from './director.mjs';
+const bin = resolve(dirname(fileURLToPath(import.meta.url)), process.env.LIVE_BIN || 'bin'), pictures = existsSync(join(bin, 'live.metallib')); // the build for Linux has no picture
 const says = { // sentence: what the renderer is told
   'now I want the ballerinas to jump and balance on the other one\'s head so the other three stack high': ['stack 012'],
   'Stack three high': ['stack 012'], 'get down': ['unstack 012'], 'come down from there': ['unstack 012'],
@@ -49,7 +49,7 @@ test('the men can do it too', () => {
   const r = rows(trace('0 cast 012 set=men\n1 improv 0 on=0\n5 stack 012\n', 420)).at(-1), on = r.s.map(s => s[0]);
   assert.equal(on.filter(x => x >= 0).length, 2); for (const p of r.j) assert.ok(p.every(Number.isFinite));
 });
-test('long hair: the same cues draw the same picture', () => {
+test('long hair: the same cues draw the same picture', { skip: !pictures && 'needs a Mac' }, () => {
   const file = join(tmpdir(), `hair-${process.pid}.txt`); writeFileSync(file, '0 cast 012 set=men\n1 improv 0 on=0\n5 spin 1 times=3\n40 flip 1\n');
   const draw = () => execFileSync(join(bin, 'live'), ['406', '176', '--script', file, '121'], { env: { ...process.env, EVERY: '30' }, cwd: bin, maxBuffer: 1e8 });
   const a = draw(); assert.ok(a.length > 0); assert.ok(a.equals(draw()));
@@ -186,4 +186,16 @@ test('lights can be turned off again', () => {
   const say = s => lines(direct(s, { order: [1, 0, 2], levels: [0, 0, 0] }).cues);
   for (const s of ['turn off the disco lights', 'turn the disco off', 'Disco off', 'no more disco', 'stop the disco', 'disco lights off', 'Normal lights', 'turn off the blue light', 'no more red lights']) assert.deepEqual(say(s), ['light 012 color=white'], s);
   assert.deepEqual(say('turn on the disco lights'), ['light 012 color=disco']); assert.deepEqual(say('turn the lights blue'), ['light 012 color=blue']); assert.deepEqual(say('turn off the lights'), ['blackout 012']); assert.deepEqual(say('turn the lights back on'), ['bright 012']);
+});
+
+for (const m of EXTRA) test(`move ${m.verb}: understood, moves, stays on stage and keeps its feet up`, () => {
+  assert.match(m.verb, /^[a-z]+$/); assert.ok(m.brief && m.examples.length); const st = { order: [1, 0, 2], levels: [0, 0, 0] };
+  for (const e of m.examples) assert.deepEqual(direct(e, st).cues.map(c => c.verb), [m.verb], e);
+  for (const cues of [`5 ${m.verb} 012`, `5 ${m.verb} 0\n40 stop\n50 ${m.verb} 1`, `5 snowman 012\n800 ${m.verb} 012`, `5 pair 012\n300 ${m.verb} 012`, `5 stack 012\n300 ${m.verb} 012`]) {
+    const at = +cues.split('\n').at(-1).split(' ')[0], r = rows(trace(`0 cast 012 set=men\n1 improv 0 on=0\n${cues}\n`, at + 700)); let jolt = 0, low = 9, went = 0, where = '';
+    r.forEach((q, k) => { if (k < 2) return; for (const i of [0, 1, 2]) { const p = q.j[i * 11 + 1], o = r[k - 1].j[i * 11 + 1], d = Math.hypot(p[0] - o[0], p[1] - o[1], p[2] - o[2]); assert.ok(p.every(Number.isFinite)); if (d > jolt) { jolt = d; where = `frame ${k} dancer ${i}`; }
+      if (q.now.includes(m.verb)) { low = Math.min(low, q.j[i * 11 + 9][1], q.j[i * 11 + 10][1]); if (k > at) went = Math.max(went, ...q.j[i * 11 + 3].map((v, n) => Math.abs(v - r[at].j[i * 11 + 3][n])), ...q.j[i * 11 + 9].map((v, n) => Math.abs(v - r[at].j[i * 11 + 9][n]))); } } });
+    const end = r.at(-1); assert.ok(went > .05, `nothing moves: ${cues}`); assert.ok(jolt < .36, `jump of ${jolt} at ${where}: ${cues}`); assert.ok(low > .43, `foot at ${low}: ${cues}`);
+    assert.ok(!end.now.includes(m.verb), `never ends: ${cues}`); for (const i of [0, 1, 2]) assert.ok(Math.abs(end.j[i * 11][0]) < 2.6, `dancer ${i} left the stage: ${cues}`);
+  }
 });

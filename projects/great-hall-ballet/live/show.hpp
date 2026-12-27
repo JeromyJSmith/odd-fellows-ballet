@@ -38,6 +38,11 @@ const Key stand_=pose(.872f,0,0,flatL,flatR,low,low),slump=pose(.70f,.07f,.46f,f
  tuck=pose(.80f,0,.35f,{-.07f,.56f,.26f,1},{.07f,.56f,.26f,1},first,first,0,.2f),
  falling=pose(.965f,0,.02f,toeL,toeR,second,second,0,.15f),landing=pose(.70f,0,.18f,flatL,flatR,second,second,0,.05f);
 
+// A move for one dancer that lives in its own file: moves/NAME/move.hpp. build.sh lists them in moves/all.hpp.
+struct Show;
+struct Move{using Go=function<void(Show&,int who,int place,const Cue&)>;static map<string,Go>&all(){static map<string,Go> m;return m;}
+ Move(const char*verb,Go go){if(!all().emplace(verb,std::move(go)).second){fprintf(stderr,"Two moves are called %s\n",verb);exit(1);}}};
+
 // Dancers 0-2 are the three leads. 3-5 are their partners, on stage only while with[slot] is set. Slot = i%3.
 // In each slot one is a man and the other a ballerina, so changing a lead swaps the two.
 struct Show{
@@ -333,6 +338,7 @@ struct Show{
  bool solo(const string&v,int i,int n,const Cue&c){
   float times=clamp(c.num("times",0),0.f,9.f);
   auto live=[&](float len,function<void(float,float)> f){act(i,len,[f,len](float u,bool,bool){f(u,u*len);});}; // called every frame
+  if(auto own_=Move::all().find(v);own_!=Move::all().end()){own_->second(*this,i,n,c);return true;}
   if(v=="spin"){
    float k=times?times:3,len=.35f+k/1.75f;take(i,pose(.76f,0,.05f,{-.24f,.03f,-.12f,0},flatR,first,second),.38f,14);
    act(i,len,[=,this](float u,bool first,bool last){Dancer&q=d[i];if(first){q.goal=turning;q.stiff=15;}
@@ -622,4 +628,5 @@ struct Show{
   return s_+"],\"snow\":"+(snow.falling?"true":"false")+",\"snowman\":"+(snow.whole?"true":"false")+",\"piano\":"+(piano.any()?"true":"false")+",\"improvising\":"+(own?"true":"false")+",\"camera\":\""+shot+"\",\"t\":"+to_string(t)+"}";
  }
 };
+#include "moves/all.hpp"
 }

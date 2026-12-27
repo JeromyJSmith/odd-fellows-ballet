@@ -2,8 +2,13 @@
 // direct() is instant and offline. askClaude() is optional, for sentences direct() does not understand.
 // Whatever the source, clean() lets through only known moves with known values, so no text can do more than dance.
 import { spawn } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
 
-const SOLO = ['spin', 'wave', 'arms', 'plie', 'bow', 'curtsey', 'arabesque', 'kick', 'jump', 'flip', 'clap', 'nod', 'shake', 'shrug', 'sleep', 'wake', 'freeze', 'blow', 'forward', 'back', 'left', 'right', 'center'];
+/** Moves in their own folders: moves/NAME/move.json has the verb and the phrases, move.hpp the dancing. */
+const folder = new URL('./moves/', import.meta.url);
+export const EXTRA = readdirSync(folder, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name).sort().map(n => JSON.parse(readFileSync(new URL(`${n}/move.json`, folder), 'utf8')));
+
+const SOLO = ['spin', 'wave', 'arms', 'plie', 'bow', 'curtsey', 'arabesque', 'kick', 'jump', 'flip', 'clap', 'nod', 'shake', 'shrug', 'sleep', 'wake', 'freeze', 'blow', 'forward', 'back', 'left', 'right', 'center', ...EXTRA.map(m => m.verb)];
 const GROUP = ['stack', 'unstack', 'circle', 'swap', 'line', 'gather', 'spread', 'ripple', 'cancan', 'leaps', 'dance', 'snowman', 'donkey'];
 const DUO = ['waltz', 'twirl', 'lift', 'dip', 'duet', 'pair', 'apart']; // a lead and their partner
 const STAGE = ['light', 'dim', 'bright', 'blackout', 'normal', 'petals', 'snow', 'thaw', 'melt', 'frosty', 'piano', 'hoist', 'camera', 'tempo', 'dress', 'tutu', 'cast', 'improv', 'stop'];
@@ -48,6 +53,7 @@ const C = Object.keys(color).join('|');
 const CALL = "(?:bring (?:on|out|in|back|us)|switch (?:back )?to|swap in|change (?:back )?to|cue|we want|i want|where are|get|give (?:us|me)|show (?:us|me)?)\\s*(?:the |our |my |those |on )*";
 const HERS = "(?:her|his|him|their|them|our|my|your|the|a|an|each)";
 const TABLE = [
+  ...EXTRA.flatMap(m => m.phrases.map(p => [new RegExp(p), m.verb])),
   [/(?:change|turn|switch|transform|morph|become|swap)s?\b.{0,24}?\b(?:(?:in|back )?(?:in)?to |as |with )?(?:a |an |the |his |her )?\b(?:ballerinas?|girls?|wom[ae]n|lady|ladies)\b(?! dress)/, 'cast', { set: 'ballerinas' }],
   [/(?:change|turn|switch|transform|morph)s?\b.{0,20}?\b(?:in)?to (?:a |the )?(?:guys?|m[ae]n|himself|herself|themselves|yourself|normal|david|duncan|jero)\b/, 'cast', { set: 'men' }],
   [/(?:ballerinas|girls|ladies) (?:(?:can|should|then|now|all|will) )*(?:come|comes|coming|walk|run|step|get|enter|return)(?:s|ing)?\b(?: back)?(?: (?:on|in|out)(?:to)?)?(?: (?:the )?stage)?/, 'cast', { set: 'ballerinas' }],
@@ -219,7 +225,7 @@ export function direct(said, state) {
 
 const BRIEF = `You direct three puppet ballerinas in a live show at a lodge. Turn the audience's request into cues they can perform.
 Dancers: 0 gold (starts in the middle), 1 teal (left), 2 violet (right). A second cast can stand in for them: 0 Duncan (floral shirt and vest), 1 David (hat and long hair), 2 Jero (puffer jacket).
-Verbs for any dancers: ${SOLO.join(', ')}. Verbs that need all three: ${GROUP.join(', ')} (ripple = stadium wave, leaps = grand jetes, dance = medley, snowman = the three build a snowman on stage, 25 seconds, donkey = a donkey trots in, the one dancer in who (David if nobody is named) jumps on and rides off, 18 seconds).
+Verbs for any dancers: ${SOLO.join(', ')}. ${EXTRA.map(m => `${m.verb}: ${m.brief}`).join('; ')}. Verbs that need all three: ${GROUP.join(', ')} (ripple = stadium wave, leaps = grand jetes, dance = medley, snowman = the three build a snowman on stage, 25 seconds, donkey = a donkey trots in, the one dancer in who (David if nobody is named) jumps on and rides off, 18 seconds).
 Pair verbs, for a lead and the ballerina who is their partner: ${DUO.join(', ')} (pair brings partners on, apart sends them off, duet is a medley; order like "21" makes two leads dance together).
 Stage verbs: ${STAGE.join(', ')}.
 snow starts snowfall, thaw stops it, melt removes the snowman. piano lowers a living cartoon piano on straps, who plays himself a 20 second rag (again if he is there already), hoist lifts him away. frosty makes the snowman himself perform, with args.move ${FROSTY.join('/')} (tutu puts his tutu on, bare takes it off) and times; he joins in by himself whenever all three dance.

@@ -28,7 +28,7 @@ export const BUTTONS = [
   ['Show', ['Stop', ['Everything back to normal', 'Back to normal'], ['Only move when asked', 'Stop improvising'], ['Improvise in between', 'Start improvising']]],
 ];
 export const WHO = ['Everyone', 'Duncan', 'David', 'Jero', 'Snowman']; // Duncan is the gold ballerina, David teal, Jero violet
-export const SOLO = ['spin', ['spin 5 times', 'spin five times'], 'jump', ['jump high', 'jump high'], 'backflip', 'front flip', 'kick', 'clap', 'wave', 'arms up', ['plié', 'plie'], ['arabesque', 'arabesque'], 'bow', 'curtsey', 'nod', ['shake head', 'shake your head'], 'shrug', 'blow a kiss', 'freeze', 'fall asleep', 'wake up', 'step left', 'step right', ['to the middle', 'go to the middle'], 'step forward', 'step back'];
+export const SOLO = ['spin', ['spin 5 times', 'spin five times'], 'jump', ['jump high', 'jump high'], 'backflip', 'front flip', 'kick', 'clap', 'wave', 'arms up', ['plié', 'plie'], ['arabesque', 'arabesque'], 'bow', 'curtsey', 'nod', ['shake head', 'shake your head'], 'shrug', 'blow a kiss', 'freeze', 'fall asleep', 'wake up', 'step left', 'step right', ['to the middle', 'go to the middle'], 'step forward', 'step back', 'moonwalk'];
 export const words = b => Array.isArray(b) ? b : [b, b];
 /** Draws every button into box, and draws them again when this file changes, so an open page never needs a reload. */
 export function drawButtons(box, say) {

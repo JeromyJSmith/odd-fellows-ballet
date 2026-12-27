@@ -1,0 +1,12 @@
+name: Ask for a new action
+description: Something the dancers should learn
+title: "Action: "
+labels: [wish]
+body:
+  - type: textarea
+    id: move
+    attributes:
+      label: What should they do?
+      description: What would the audience see? Please leave out names and private details; this page is public.
+    validations:
+      required: true

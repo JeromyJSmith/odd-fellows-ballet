@@ -8,3 +8,5 @@
 - `--metal` on preview, render and verify uses a project's Metal port, if it has one (`string-ballet` does). C++ is the reference: after changing either renderer run `./film verify NAME --metal`.
 - Do not spend time on compiler flags, LTO or PGO. They were measured and did nothing (`docs/speed.md`).
 - For directing and review, follow `cpp-3d-styles-main/skills/code-to-video-cpp/SKILL.md`. Its final review step names an outside model and plugin; if unavailable, say the review was not done.
+- New action for the live ballet: use the `add-action` skill (`.claude/skills/add-action/SKILL.md`). One action, one folder, one pull request. Only the person running the show updates it.
+- This repository is public. Never commit `.env`, entry codes, guest links, voice recordings, photos of people or email addresses.
