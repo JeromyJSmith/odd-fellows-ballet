@@ -45,6 +45,7 @@ function died(code, p) {
 function start() {
   born = Date.now(); history = []; held = null; show = launch([], packet, died);
   if (opt.cast) tell([clean({ verb: 'cast', args: { set: opt.cast } })]);
+  tell([clean({ verb: 'exit' })]); // the stage is empty until somebody asks for the dancers
   audience();
 }
 const pass = l => held ? held.push(l) : show.stdin.write(l + '\n');

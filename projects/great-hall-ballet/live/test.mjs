@@ -199,3 +199,15 @@ for (const m of EXTRA) test(`move ${m.verb}: understood, moves, stays on stage a
     assert.ok(!end.now.includes(m.verb), `never ends: ${cues}`); for (const i of [0, 1, 2]) assert.ok(Math.abs(end.j[i * 11][0]) < 2.6, `dancer ${i} left the stage: ${cues}`);
   }
 });
+
+test('from the beginning: an empty stage, then they walk on when asked', () => {
+  const say = s => lines(direct(s, { order: [1, 0, 2], levels: [0, 0, 0] }).cues);
+  for (const s of ['Start the show from the beginning', 'start the show', 'start over', 'restart the show with an empty stage', 'back to the beginning']) assert.deepEqual(say(s), ['begin 012'], s);
+  for (const s of ['Clear the stage', 'empty stage', 'everybody leave the stage', 'everyone go off the stage']) assert.deepEqual(say(s), ['exit 012'], s);
+  assert.deepEqual(say('clear the snowman'), ['melt 012']); assert.deepEqual(say('start with a spin'), ['spin 012']);
+  const run = (cues, n) => rows(trace(`0 cast 012 set=men\n${cues}\n`, n)), away = q => [0, 1, 2].filter(i => q.j[i * 11][0] < -6), smooth = (r, what) => r.forEach((q, k) => { if (k > 1) for (const i of [0, 1, 2]) { const p = q.j[i * 11 + 1], o = r[k - 1].j[i * 11 + 1], d = Math.hypot(p[0] - o[0], p[1] - o[1], p[2] - o[2]); assert.ok(d < .36, `${what}: jump of ${d}, frame ${k} dancer ${i}`); } });
+  const opening = run('0 exit 012\n600 bow 012', 1000); assert.ok(opening.slice(1, 600).every(q => away(q).length === 3), 'the stage waits empty, also while improvising is on'); assert.equal(away(opening.at(-1)).length, 0); assert.ok(opening.some(q => q.now === 'bow')); smooth(opening, 'opening');
+  for (const before of ['', '5 snow 012\n6 piano 012\n7 pair 012\n', '5 stack 012\n', '5 snowman 012\n', '5 donkey 1\n', '5 cast 012 set=ballerinas\n', '5 exit 012\n']) for (const at of [90, 420]) {
+    const r = run(`${before}${at} begin 012`, at + 700); smooth(r, before + at); assert.equal(away(r.at(-1)).length, 3, `not empty: ${before}${at}`); }
+  for (const next of ['stack 012', 'cast 012 set=ballerinas', 'cast 1 set=other', 'donkey 1', 'pair 012', 'snowman 012', 'spin 0 & jump 12', 'spin 1']) { const r = run(`0 exit 012\n30 ${next}`, 1500); smooth(r, next); assert.equal(away(r.at(-1)).length, /^(cast|spin) 1/.test(next) ? 2 : 0, `wrong people outside: ${next}`); }
+});

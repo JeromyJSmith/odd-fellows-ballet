@@ -71,8 +71,10 @@ struct Show{
  int level(int i)const{int n=0;while(d[i].on>=0){i=d[i].on;n++;}return n;}
  bool stacked()const{return d[0].on>=0||d[1].on>=0||d[2].on>=0;}
  V crown(int i)const{return p[i].head+p[i].skull*(isMan(i)?crownOf(i%3):V{0,.268f,-.092f});} // top of the bun
+ bool outdoors(int i)const{return i<3&&d[i].off;} // waiting outside the door
+ int outside()const{return int(outdoors(0))|int(outdoors(1))<<1|int(outdoors(2))<<2;}
  vector<int> leftToRight(int mask)const{vector<int> v;for(int i=0;i<6;i++)if(mask>>i&1)v.push_back(i);
-  sort(v.begin(),v.end(),[&](int a,int b){return d[a].mark.x<d[b].mark.x;});return v;}
+  sort(v.begin(),v.end(),[&](int a,int b){return (outdoors(a)?homeX[a]:d[a].mark.x)<(outdoors(b)?homeX[b]:d[b].mark.x);});return v;}
 
  // ---- planning: every move appends timed acts to a dancer's own clock ----
  void act(int i,float len,function<void(float,bool,bool)> go){acts.push_back({i,clock[i],clock[i]+len,std::move(go)});clock[i]+=len;}
@@ -256,13 +258,22 @@ struct Show{
  void enter(int i,float wait,V to){hold(i,wait);path(i,true);walk(i,to,2.1f,false,true);take(i,open_,.45f);}
  // Somebody else takes a dancer's place: the one walks out by the door, the other walks in. Nothing happens in the dark.
  void recast(int slots,const string&set){
-  int m=0;for(int i=0;i<3;i++)if(slots>>i&1){bool g=set=="men"||(set=="other"&&!man_[i]);manGoal[i]=g;if(g!=man_[i])m|=1<<i;}
+  int m=0;for(int i=0;i<3;i++)if(slots>>i&1){bool g=set=="men"||(set=="other"&&!man_[i]);manGoal[i]=g;if(g!=man_[i]||outdoors(i))m|=1<<i;}
   if(!m)return;if(stacked())unstack();sync();
   for(int i=0;i<3;i++)if(m>>i&1&&planWith[i]){m&=~(1<<i); // both are here already: the other one of the couple takes the lead
    act(i,.002f,[=,this](float,bool first,bool){if(first){swap(d[i],d[i+3]);swap(p[i],p[i+3]);man_[i]=manGoal[i];}});clock[i+3]=clock[i];Cue k{"spin",7,{}};solo("spin",i,0,k);solo("spin",i+3,1,k);}
-  auto out=leftToRight(m);vector<V> place(6);float wait=0;for(int i:out){place[i]=plan[i];leave(i,wait);wait+=.5f;
+  auto out=leftToRight(m);vector<V> place(6);float wait=0;for(int i:out){place[i]=outdoors(i)?lane(i):plan[i];if(outdoors(i))hold(i,wait);else leave(i,wait);wait+=.5f;
    act(i,.002f,[=,this](float,bool first,bool){if(first){man_[i]=manGoal[i];costumes(1<<i);}});enter(i,0,place[i]);} // the first one in passes the last one out
   sync();transit=clock[0];
+ }
+ // Everybody walks off and the stage stays empty until somebody is asked for.
+ void exit_(){
+  if(outside()==7)return;enlist(7,false);if(stacked())unstack();sync();float wait=0;for(int i:leftToRight(7&~outside())){leave(i,wait);wait+=.5f;}
+  sync();transit=clock[0];
+ }
+ void entrance(int m){ // whoever is outside comes on, the far side first
+  vector<int> v;for(int i=0;i<3;i++)if(m>>i&1)v.push_back(i);sort(v.begin(),v.end(),[&](int a,int b){return homeX[a]>homeX[b];});
+  float wait=0;for(int i:v){enter(i,wait,lane(i));wait+=.6f;}sync();transit=clock[0];
  }
  void enlist(int slots,bool on){ // partners come in by the door and leave by it
   int m=0;for(int i=0;i<3;i++)if(slots>>i&1&&planWith[i]!=on)m|=1<<i;if(!m)return;
@@ -329,7 +340,7 @@ struct Show{
  }
  // The dancers a cue is for. part picks the man or the ballerina of a couple; without a couple it is always the lead.
  int bits(const Cue&c)const{
-  if(group(c.verb)||c.verb=="cast"||c.verb=="pair"||c.verb=="apart")return 63;string part=c.str("part","");int m=0;
+  if(group(c.verb)||c.verb=="cast"||c.verb=="exit"||c.verb=="pair"||c.verb=="apart")return 63;string part=c.str("part","");int m=0;
   if(duo(c.verb)&&c.arg.count("order"))return 63;
   for(int i=0;i<3;i++)if(c.mask>>i&1){if(!with[i])m|=1<<i;else if(duo(c.verb)||part=="")m|=9<<i;else m|=(isMan(i)==(part=="man"))?1<<i:8<<i;}
   return m;
@@ -398,6 +409,7 @@ struct Show{
  // Returns false when the verb is not a dance move.
  bool perform_(const Cue&c){
   const string&v=c.verb;auto who=leftToRight(bits(c));bool couples=planWith[0]||planWith[1]||planWith[2];float n_=clamp(c.num("times",0),0.f,4.f);
+  if(v=="exit"){exit_();return true;}
   if(v=="cast"){recast(c.mask,c.str("set","other"));return true;}
   if(v=="pair"||v=="apart"){enlist(c.mask,v=="pair");return true;}
   if(duo(v)||(v=="dance"&&couples)){
@@ -468,6 +480,7 @@ struct Show{
   else if(v=="tempo"){tempo=clamp(c.num("rate",1),.35f,1.9f);}
   else if(v=="dress"){if(it!=palette.end())for(int i:leftToRight(c.mask*9)){d[i].tulleGoal=mix(it->second,V{255,250,240},.42f);d[i].bodiceGoal=it->second*.82f;}}
   else if(v=="cast"&&t<.1f){string s_=c.str("set","other");for(int i=0;i<3;i++)if(c.mask>>i&1)man_[i]=manGoal[i]=s_=="men"||(s_=="other"&&!manGoal[i]);costumes();solve();} // before the show; later they walk (recast)
+  else if(v=="exit"&&t<.1f){for(int i=0;i<3;i++){Dancer&q=d[i];q.off=q.air=q.riding=true;q.mark=Donkey::spot(Donkey::away);}solve();} // the show opens on an empty stage
   else if(v=="tutu"){tutus=c.str("on","1")!="0";snow.tutuGoal=tutus;}
   else if(v=="improv"){improv=c.str("on","1")!="0";}
   else return false;
@@ -480,6 +493,10 @@ struct Show{
    stringstream in(part);Cue c;string who,kv;if(!(in>>c.verb))continue;in>>who;int m=0;for(char ch:who)if(ch>='0'&&ch<='2')m|=1<<(ch-'0');if(m)c.mask=m;
    while(in>>kv){auto e=kv.find('=');if(e!=string::npos)c.arg[kv.substr(0,e)]=kv.substr(e+1);}
    if(c.verb=="stop"){queue.clear();stop();continue;}
+   if(c.verb=="begin"){ // from the top: everything as on the first evening, and an empty stage
+    queue.clear();stop();for(const char*v:{"normal","thaw","melt","hoist"})stage(Cue{v,7,{}});stage(Cue{"tutu",7,{{"on","0"}}});stage(Cue{"improv",7,{{"on","1"}}});petals.clear();
+    const V first_[3][2]={{rgb(0xd9a441),rgb(0xf0dcc0)},{sea,aqua},{violet,lilac}};for(int i=0;i<6;i++){d[i].bodiceGoal=isMan(i)?menMain[i%3]:first_[i%3][0];d[i].tulleGoal=first_[i%3][1];}
+    own=false;dance=true;queue.push_back({"exit",7,{{"with","0"}}});continue;}
    if(stage(c))continue;
    if(own){stop();own=false;}
    c.arg["with"]=dance?"1":"0";dance=true;if(queue.size()<24)queue.push_back(c);
@@ -502,12 +519,14 @@ struct Show{
   if(queue.empty()){
    if(now!="ready"&&now!="resting"){now="ready";last=t;}
    bool asleep=d[0].asleep&&d[1].asleep&&d[2].asleep;
-   if(improv&&!asleep&&t-last>(stacked()?9:6)){ // nobody is asking: they amuse themselves
+   if(improv&&!asleep&&!outside()&&t-last>(stacked()?9:6)){ // nobody is asking: they amuse themselves
     static const char*const free[]={"spin","leaps","wave","arabesque","circle","jump","ripple","swap","curtsey","kick"},*const up[]={"wave","ripple","arms"};
     uint32_t h=hash32(++count*2654435761u);static const char*const two[]={"waltz","twirl","lift","dip","wave"};bool c_=with[0]||with[1]||with[2];string v=stacked()?up[h%3]:c_?two[h%5]:free[h%10];queue.push_back({v,c_?with[0]|with[1]<<1|with[2]<<2:h>>8&1?7:1<<(h>>9)%3,{{"with","0"},{"own","1"}}});
    }else return;
   }
   for(int i=0;i<6;i++){clock[i]=t;plan[i]=d[i].mark;}copy(withGoal,withGoal+3,planWith);
+  int need=bits(queue.front());for(size_t k=1;k<queue.size()&&queue[k].arg["with"]=="1";k++)need|=bits(queue[k]);
+  if(int m=outside()&need;m&&queue.front().verb!="cast"&&queue.front().verb!="exit"){own=false;now="entrance";entrance(m);busy=*max_element(clock,clock+6);return;} // first they walk on, then they do it
   own=queue.front().arg.count("own");now="";count++;int used=0;
   do{
    Cue c=queue.front();queue.erase(queue.begin());int m=bits(c);
@@ -622,7 +641,7 @@ struct Show{
    g.ell(SILK,q,V{.052f,.007f,.040f}*z,i%3?rgb(0xc42448):rgb(0xf4a3ad),down?ry(w):ry(w)*rx(.9f*sn(w*1.3f)),8);}
  }
  string status()const{
-  int m=manGoal[0]+manGoal[1]+manGoal[2];string s_=string("{\"cast\":\"")+(m==3?"men":m?"mixed":"ballerinas")+"\",\"pairs\":\""+(with[0]?"0":"")+(with[1]?"1":"")+(with[2]?"2":"")+"\",\"now\":\""+now+"\",\"queued\":"+to_string(queue.size())+",\"stacked\":"+(stacked()?"true":"false")+",\"height\":";
+  int m=manGoal[0]+manGoal[1]+manGoal[2];string s_=string("{\"cast\":\"")+(m==3?"men":m?"mixed":"ballerinas")+"\",\"pairs\":\""+(with[0]?"0":"")+(with[1]?"1":"")+(with[2]?"2":"")+"\",\"now\":\""+now+"\",\"queued\":"+to_string(queue.size())+",\"empty\":"+(outside()==7?"true":"false")+",\"stacked\":"+(stacked()?"true":"false")+",\"height\":";
   int n=1;for(int i=0;i<3;i++)n=max(n,level(i)+1);s_+=to_string(n)+",\"order\":[";auto o=leftToRight(7);for(int k=0;k<3;k++)s_+=(k?",":"")+to_string(o[k]);
   s_+="],\"levels\":[";for(int k=0;k<3;k++)s_+=(k?",":"")+to_string(level(k));
   return s_+"],\"snow\":"+(snow.falling?"true":"false")+",\"snowman\":"+(snow.whole?"true":"false")+",\"piano\":"+(piano.any()?"true":"false")+",\"improvising\":"+(own?"true":"false")+",\"camera\":\""+shot+"\",\"t\":"+to_string(t)+"}";

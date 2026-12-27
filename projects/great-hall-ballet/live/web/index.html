@@ -1,9 +1,17 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Live ballet</title>
 <style>
 :root{color-scheme:dark}*{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#0b0408;color:#f4e6d8;font:16px/1.45 ui-rounded,system-ui,sans-serif;display:grid;justify-items:center;align-content:start;gap:16px;padding:16px}
-main{width:min(100%,1400px);display:grid;gap:14px}
-#wall{position:relative;aspect-ratio:2.32;background:#000;border-radius:10px;overflow:hidden}
+/* Video and chat on the left, every button in a sidebar that scrolls by itself. On a phone the video stays on top. */
+body{margin:0;height:100dvh;background:#0b0408;color:#f4e6d8;font:16px/1.45 ui-rounded,system-ui,sans-serif}
+main{height:100%;display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,27vw,400px)}
+#stage{min-width:0;min-height:0;display:flex;flex-direction:column;gap:12px;padding:14px}
+#wall{position:relative;flex:none;aspect-ratio:2.32;max-height:64dvh;background:#000;border-radius:10px;overflow:hidden}
+#chat{flex:1;min-height:3.5em;overflow-y:auto;margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere}
+#chat small{color:#bf9f94;font-size:inherit}#chat .claude{color:#e8a53b}#chat .mine{color:#fff}
+#side{min-height:0;overflow-y:auto;padding:14px;border-left:1px solid #3a1a24;background:#12060b}
+#ideas{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}#ideas:empty{display:none}#ideas .new{border-color:#e8a53b;font-size:15px}
+#foot{display:flex;flex-wrap:wrap;align-items:center;gap:12px;flex:none}
+@media(max-width:760px){main{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}#stage{padding:0 10px;gap:8px}#wall{margin:0 -10px;border-radius:0;max-height:46dvh}#chat{flex:none;height:5.6em}#side{border-left:0;border-top:1px solid #3a1a24;padding:10px}}
 #wall canvas{width:100%;height:100%;display:block}
 #off{position:absolute;inset:0;display:grid;place-items:center;background:#0b0408e0;text-align:center;padding:16px}
 form{display:flex;gap:10px}
@@ -11,23 +19,22 @@ input{flex:1;min-width:0;font:inherit;font-size:19px;padding:13px 16px;border-ra
 button{font:inherit;border:1px solid #6b3442;background:#2a1018;color:inherit;border-radius:10px;padding:8px 14px;cursor:pointer}
 button:hover{background:#431a27}form button{background:#a5203b;border-color:#a5203b;padding:0 24px;font-weight:600}form button:hover{background:#c02a48}
 :focus-visible{outline:2px solid #e8a53b;outline-offset:2px}
-#ideas{display:flex;flex-wrap:wrap;gap:8px}#ideas button{font-size:15px}
-#log{list-style:none;margin:0;padding:0;display:grid;gap:5px;min-height:7.5em}#log small{color:#bf9f94}
-.wall{padding:0;gap:0;background:#000;place-content:center;cursor:none}.wall main{width:min(100vw,232vh)}.wall #wall{border-radius:0}.wall form,.wall #ideas,.wall #moves,.wall #log{display:none}
-#ideas .new{border-color:#e8a53b}
+.wall{background:#000;cursor:none}.wall main{display:grid;grid-template-columns:1fr;place-content:center}.wall #stage{padding:0;width:min(100vw,232vh)}.wall #wall{border-radius:0;max-height:none}.wall form,.wall #side,.wall #chat,.wall #foot{display:none}
 </style>
-<main><div id="wall"><div id="off">Waiting for the show…</div></div>
+<main><section id="stage"><div id="wall"><div id="off">Waiting for the show…</div></div>
 <form><input id="say" maxlength="240" autocomplete="off" autofocus aria-label="Tell the dancers what to do" placeholder="Tell them what to do: jump up and balance on each other's heads"><button>Go</button></form>
-<div id="ideas"></div><div id="moves"></div><div><button type="button" id="sound" aria-pressed="false">Turn announcer on</button></div><ol id="log" aria-live="polite"></ol></main>
+<ol id="chat" aria-label="Chat" aria-live="polite" tabindex="0"></ol>
+<div id="foot"><button type="button" id="sound" aria-pressed="false">Turn announcer on</button></div></section>
+<aside id="side" aria-label="Moves"><div id="ideas"></div><div id="moves"></div></aside></main>
 <script type="module">
 import { createBalletScreen } from './ballet-screen.js';
-import { createVoice, drawButtons } from './voice.js';
+import { chat, createVoice, drawButtons } from './voice.js';
 const voice = window.voice = createVoice();
 const $ = q => document.querySelector(q); if (new URLSearchParams(location.search).has('wall')) document.body.className = 'wall';
-const log = (a, b) => { const li = document.createElement('li'), s = document.createElement('small'); li.append(a + ' '); s.textContent = b; li.append(s); $('#log').prepend(li); while ($('#log').children.length > 5) $('#log').lastChild.remove(); };
+const log = (a, b, kind) => chat($('#chat'), a, b, kind);
 const ballet = window.ballet = createBalletScreen(null, {
   onState: on => { if (on) catchUp(); $('#off').style.display = on ? 'none' : ''; },
-  onNote: n => n.from === 'claude' && n.text ? log(`Claude: ${n.text}`, n.cues.join(', ')) : n.ideas ? addIdeas(n.ideas) : n.voice ? voice.say(n.voice) : n.thinking ? log(`“${n.text}”`, 'thinking…') : log(`“${n.text}”`, n.reply || n.cues.map(c => c.split(' & ').map(x => x.split(' ')[0]).join(' + ')).join(', then ')) });
+  onNote: n => n.from === 'claude' && n.text ? log(`Claude: ${n.text}`, n.cues.join(', '), 'claude') : n.ideas ? addIdeas(n.ideas) : n.voice ? voice.say(n.voice) : n.thinking ? log(`“${n.text}”`, 'thinking…') : log(`“${n.text}”`, n.reply || n.cues.map(c => c.split(' & ').map(x => x.split(' ')[0]).join(' + ')).join(', then ')) });
 $('#wall').prepend(ballet.canvas);
 const say = t => ballet.say(t).catch(e => log(`“${t}”`, e.message || 'The show is not running.'));
 $('#sound').onclick = async () => { await voice.set(!voice.on); $('#sound').setAttribute('aria-pressed', voice.on); $('#sound').textContent = voice.on ? 'Turn announcer off' : 'Turn announcer on'; if (voice.on) voice.say(['welcome']); };

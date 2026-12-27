@@ -17,6 +17,7 @@ export function createVoice({ headers = () => ({}), url = '/voice/' } = {}) {
 
 // [heading, buttons]. A button is what it says, or [label, what it says]. test.mjs checks that the dancers know every one of them.
 export const BUTTONS = [
+  ['The show', [['Start from the beginning', 'Start the show from the beginning'], ['Empty the stage', 'Clear the stage'], 'Stop', ['Everything back to normal', 'Back to normal'], ['Only move when asked', 'Stop improvising'], ['Improvise in between', 'Start improvising']]],
   ['Who is on stage', [['Bring on the guys', 'Bring on the guys'], ['Bring on the ballerinas', 'Bring on the ballerinas'], ['Everybody change', 'Everybody change'], ['Duncan changes', 'Duncan, change'], ['David changes', 'David, change'], ['Jero changes', 'Jero, change']]],
   ['All together', ['Dance', 'Stack three high', ['Two high', 'Stack two high'], 'Get down', 'Can-can', 'Leap across the stage', ['Circle', 'Make a circle'], 'Swap places', 'Stadium wave', 'Gather', ['Spread out', 'Spread out'], 'Line up', ['Finale', 'Finale']]],
   ['In pairs', ['Give us each a ballerina', 'Waltz', 'Twirl your ballerina', 'Lift your ballerina', 'Dip your ballerina', 'Dance in pairs', ['Duncan and David dance', 'Duncan dances with David'], ['David and Jero dance', 'David dances with Jero'], ['Jero and Duncan dance', 'Jero dances with Duncan'], ['Partners leave', 'Partners leave']]],
@@ -25,21 +26,29 @@ export const BUTTONS = [
   ['Lights', ['Disco lights', 'Disco off', 'Normal lights', 'Red light', 'Orange light', 'Gold light', 'Green light', 'Teal light', 'Blue light', 'Purple light', 'Pink light', ['Dim', 'Dim the lights'], ['Bright', 'Brighter lights'], 'Blackout', 'Lights on', 'Rose petals']],
   ['Costumes', ['Put on tutus', 'Take off the tutus', 'Red dresses', 'Blue dresses', 'Gold dresses', 'Pink dresses', 'Green dresses', 'White dresses']],
   ['Camera and speed', ['Close-up', ['Duncan close-up', 'Close-up on Duncan'], ['David close-up', 'Close-up on David'], ['Jero close-up', 'Close-up on Jero'], 'Wide shot', 'Side view', ['From above', 'From above'], 'Orbit', 'Normal camera', 'Slow motion', 'Faster', 'Normal speed']],
-  ['Show', ['Stop', ['Everything back to normal', 'Back to normal'], ['Only move when asked', 'Stop improvising'], ['Improvise in between', 'Start improvising']]],
 ];
 export const WHO = ['Everyone', 'Duncan', 'David', 'Jero', 'Snowman']; // Duncan is the gold ballerina, David teal, Jero violet
 export const SOLO = ['spin', ['spin 5 times', 'spin five times'], 'jump', ['jump high', 'jump high'], 'backflip', 'front flip', 'kick', 'clap', 'wave', 'arms up', ['plié', 'plie'], ['arabesque', 'arabesque'], 'bow', 'curtsey', 'nod', ['shake head', 'shake your head'], 'shrug', 'blow a kiss', 'freeze', 'fall asleep', 'wake up', 'step left', 'step right', ['to the middle', 'go to the middle'], 'step forward', 'step back', 'moonwalk'];
 export const words = b => Array.isArray(b) ? b : [b, b];
+/** Adds a line to the chat, newest at the bottom. It stays where it is while somebody reads further up. */
+export function chat(list, text, more = '', kind = '') {
+  const low = list.scrollHeight - list.scrollTop - list.clientHeight < 40, li = document.createElement('li'); li.className = kind; li.append(text);
+  if (more) { const s = document.createElement('small'); s.textContent = ' ' + more; li.append(s); }
+  list.append(li); while (list.children.length > 200) list.firstChild.remove(); if (low) list.scrollTop = list.scrollHeight;
+}
 /** Draws every button into box, and draws them again when this file changes, so an open page never needs a reload. */
 export function drawButtons(box, say) {
-  let who = WHO[0], seen = null;
+  let who = WHO[0], seen = null, find = '';
   const el = (tag, text, more) => Object.assign(document.createElement(tag), { textContent: text }, more), button = (text, go) => el('button', text, { type: 'button', onclick: go });
   const draw = (groups, people, solo) => {
-    box.replaceChildren(el('style', '.set{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.set h2{flex-basis:100%;margin:0;font-size:15px;font-weight:600;color:#c9aa9e}.set button{font-size:15px}.set [aria-pressed=true]{background:#e8a53b;color:#1b0a10}'));
+    box.replaceChildren(el('style', '.set{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}.set h2{flex-basis:100%;margin:0;font-size:15px;font-weight:600;color:#c9aa9e}.set button{font-size:15px}.set [aria-pressed=true]{background:#e8a53b;color:#1b0a10}.find{position:sticky;top:-14px;z-index:1;width:100%;margin:0 0 14px;font:inherit;padding:10px 12px;border-radius:10px;border:1px solid #6b3442;background:#1b0a10;color:inherit}[hidden]{display:none!important}'));
+    const search = el('input', '', { className: 'find', type: 'search', placeholder: 'Find a move', value: find }); search.setAttribute('aria-label', 'Find a move'); box.append(search);
     const set = (title, list) => { const s = el('section', '', { className: 'set' }); s.append(el('h2', title), ...list); box.append(s); };
     for (const [title, list] of groups) set(title, list.map(b => { const [l, t] = words(b); return button(l, () => say(t)); }));
     const picks = people.map(p => { const b = button(p, () => { who = p; for (const x of picks) x.setAttribute('aria-pressed', x === b); }); b.setAttribute('aria-pressed', p === who); return b; });
     set('Moves: who does them?', picks); set('Now pick the move', solo.map(b => { const [l, t] = words(b); return button(l, () => say(`${who} ${t}`)); }));
+    const filter = () => { find = search.value; const f = find.trim().toLowerCase(); for (const s of box.querySelectorAll('.set')) { const all = !f || s.querySelector('h2').textContent.toLowerCase().includes(f) || s.contains(picks[0]); let any = false; for (const b of s.querySelectorAll('button')) { b.hidden = !all && !b.textContent.toLowerCase().includes(f); any ||= !b.hidden; } s.hidden = !any; } };
+    search.oninput = filter; filter();
   };
   draw(BUTTONS, WHO, SOLO);
   setInterval(async () => { if (document.hidden) return; try {
