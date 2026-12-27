@@ -211,3 +211,21 @@ test('from the beginning: an empty stage, then they walk on when asked', () => {
     const r = run(`${before}${at} begin 012`, at + 700); smooth(r, before + at); assert.equal(away(r.at(-1)).length, 3, `not empty: ${before}${at}`); }
   for (const next of ['stack 012', 'cast 012 set=ballerinas', 'cast 1 set=other', 'donkey 1', 'pair 012', 'snowman 012', 'spin 0 & jump 12', 'spin 1']) { const r = run(`0 exit 012\n30 ${next}`, 1500); smooth(r, next); assert.equal(away(r.at(-1)).length, /^(cast|spin) 1/.test(next) ? 2 : 0, `wrong people outside: ${next}`); }
 });
+
+test('all six on stage: the men and the ballerinas together', () => {
+  const say = s => lines(direct(s, { order: [1, 0, 2], levels: [0, 0, 0] }).cues);
+  for (const s of ['bring all of the ballerinas and the men on stage', 'I want all of the ballerinas and the men to be on stage', 'Bring on both um the ballerinas and the men', 'bring out the men and the ballerinas', 'all the ballerinas and the men on stage', 'I want all six on stage', 'all six on stage', 'everyone on stage', 'Everybody on stage', 'bring everybody out', 'get everybody on the stage', 'men and women on stage together', 'can we have the ballerinas and the guys on stage at the same time']) assert.deepEqual(say(s), ['pair 012'], s);
+  assert.deepEqual(say('bring on the ballerinas'), ['cast 012 set=ballerinas']); assert.deepEqual(say('bring on the guys'), ['cast 012 set=men']); assert.deepEqual(say('everyone off the stage'), ['exit 012']); assert.deepEqual(say('Everyone spin'), ['spin 012']); assert.deepEqual(say('everybody jump on stage'), ['jump 012']);
+  for (const start of ['0 cast 012 set=men\n', '0 exit 012\n', '0 cast 012 set=ballerinas\n']) { // where everybody is: TRACE=2 has 'here' as the fourth number
+    const f = join(mkdtempSync(join(tmpdir(), 'six-')), 'cues'); writeFileSync(f, `${start}40 pair 012\n`);
+    const end = execFileSync(join(bin, 'live'), ['64', '64', '--script', f, '900'], { cwd: bin, env: { ...process.env, TRACE: '2' }, maxBuffer: 1 << 28 }).toString().trim().split('\n').at(-1).split('|').slice(1);
+    for (let i = 0; i < 6; i++) { assert.equal(end[66 + i].split(',')[3], '1', `${start} dancer ${i} is missing`); assert.ok(+end[i * 11].split(',')[0] > -2.6, `${start} dancer ${i} is still outside`); }
+  }
+});
+test('talking: half sentences become one request', async () => {
+  const { sentence, offerTools } = await import('./web/voice.js');
+  assert.equal(sentence(['Bring', 'Bring on', 'Bring on both ']), 'Bring on both'); assert.equal(sentence(['everybody spin', ' then bow']), 'everybody spin then bow'); assert.equal(sentence(['']), '');
+  const got = [], asked = [], tools = offerTools(async t => { asked.push(t); return { ok: true }; }, async () => ({ now: 'ready' }), { registerTool: t => got.push(t.name) });
+  assert.deepEqual(got, ['ballet_list_moves', 'ballet_get_stage', 'ballet_perform']); const run = (n, a) => tools.find(t => t.name === n).execute(a);
+  await run('ballet_perform', { text: 'Everybody on stage' }); assert.deepEqual(asked, ['Everybody on stage']); assert.ok((await run('ballet_perform', {})).isError); assert.match((await run('ballet_list_moves')).content[0].text, /Build a snowman/);
+});

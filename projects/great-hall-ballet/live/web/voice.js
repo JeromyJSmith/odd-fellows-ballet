@@ -18,7 +18,7 @@ export function createVoice({ headers = () => ({}), url = '/voice/' } = {}) {
 // [heading, buttons]. A button is what it says, or [label, what it says]. test.mjs checks that the dancers know every one of them.
 export const BUTTONS = [
   ['The show', [['Start from the beginning', 'Start the show from the beginning'], ['Empty the stage', 'Clear the stage'], 'Stop', ['Everything back to normal', 'Back to normal'], ['Only move when asked', 'Stop improvising'], ['Improvise in between', 'Start improvising']]],
-  ['Who is on stage', [['Bring on the guys', 'Bring on the guys'], ['Bring on the ballerinas', 'Bring on the ballerinas'], ['Everybody change', 'Everybody change'], ['Duncan changes', 'Duncan, change'], ['David changes', 'David, change'], ['Jero changes', 'Jero, change']]],
+  ['Who is on stage', ['Everybody on stage', ['Bring on the guys', 'Bring on the guys'], ['Bring on the ballerinas', 'Bring on the ballerinas'], ['Everybody change', 'Everybody change'], ['Duncan changes', 'Duncan, change'], ['David changes', 'David, change'], ['Jero changes', 'Jero, change']]],
   ['All together', ['Dance', 'Stack three high', ['Two high', 'Stack two high'], 'Get down', 'Can-can', 'Leap across the stage', ['Circle', 'Make a circle'], 'Swap places', 'Stadium wave', 'Gather', ['Spread out', 'Spread out'], 'Line up', ['Finale', 'Finale']]],
   ['In pairs', ['Give us each a ballerina', 'Waltz', 'Twirl your ballerina', 'Lift your ballerina', 'Dip your ballerina', 'Dance in pairs', ['Duncan and David dance', 'Duncan dances with David'], ['David and Jero dance', 'David dances with Jero'], ['Jero and Duncan dance', 'Jero dances with Duncan'], ['Partners leave', 'Partners leave']]],
   ['Snow', ['Let it snow', 'Build a snowman', 'Dance with the snowman', 'Put a tutu on the snowman', ['Take his tutu off', "Take off the snowman's tutu"], 'Melt the snowman', 'Stop snowing']],
@@ -30,6 +30,20 @@ export const BUTTONS = [
 export const WHO = ['Everyone', 'Duncan', 'David', 'Jero', 'Snowman']; // Duncan is the gold ballerina, David teal, Jero violet
 export const SOLO = ['spin', ['spin 5 times', 'spin five times'], 'jump', ['jump high', 'jump high'], 'backflip', 'front flip', 'kick', 'clap', 'wave', 'arms up', ['plié', 'plie'], ['arabesque', 'arabesque'], 'bow', 'curtsey', 'nod', ['shake head', 'shake your head'], 'shrug', 'blow a kiss', 'freeze', 'fall asleep', 'wake up', 'step left', 'step right', ['to the middle', 'go to the middle'], 'step forward', 'step back', 'moonwalk'];
 export const words = b => Array.isArray(b) ? b : [b, b];
+/** Joins what the browser heard. Some browsers repeat the sentence so far in every piece; those pieces replace the one before. */
+export const sentence = parts => parts.map(p => p.trim()).filter(Boolean).reduce((all, p) => { const last = all.at(-1); if (last && p.toLowerCase().startsWith(last.toLowerCase())) all[all.length - 1] = p; else all.push(p); return all; }, []).join(' ');
+/** Offers the show to an AI agent in the browser (WebMCP), where the browser has it. ask(text) sends a request, status() reads the stage. */
+export function offerTools(ask, status, context = globalThis.document?.modelContext ?? globalThis.navigator?.modelContext) {
+  const answer = o => ({ content: [{ type: 'text', text: JSON.stringify(o) }] }), none = { type: 'object', properties: {}, additionalProperties: false };
+  const moves = () => ({ groups: Object.fromEntries(BUTTONS.map(([g, list]) => [g, list.map(b => words(b)[1])])), who: WHO, moves: SOLO.map(b => words(b)[1]), note: 'Moves go after a name, as in "David spin" or "Everyone bow". Several can be joined with "then".' });
+  const tools = [
+    { name: 'ballet_list_moves', description: 'Every request the live dancers know, by group. Read this first and use these exact words.', inputSchema: none, annotations: { readOnlyHint: true }, execute: async () => answer(moves()) },
+    { name: 'ballet_get_stage', description: 'Who is on stage now, what they are doing, and which props and lights are on.', inputSchema: none, annotations: { readOnlyHint: true }, execute: async () => answer(await status()) },
+    { name: 'ballet_perform', description: 'Asks the live dancers to do something at once, in plain English, for example "Everybody on stage" or "Build a snowman". The audience sees it.', inputSchema: { type: 'object', properties: { text: { type: 'string', minLength: 1, maxLength: 200, description: 'The request.' } }, required: ['text'], additionalProperties: false }, annotations: { readOnlyHint: false }, execute: async ({ text } = {}) => { const t = String(text ?? '').trim().slice(0, 200); return t ? answer(await ask(t) ?? { sent: t }) : { ...answer({ error: 'Say what they should do.' }), isError: true }; } },
+  ];
+  if (context?.registerTool) for (const tool of tools) try { Promise.resolve(context.registerTool(tool)).catch(e => console.warn(tool.name, e)); } catch (e) { console.warn(tool.name, e); }
+  return tools;
+}
 /** The Talk button: asks for the microphone, then the browser turns one sentence into text. Says what is wrong when it cannot. */
 export function talkButton(mic, say, log) {
   const Ear = window.SpeechRecognition || window.webkitSpeechRecognition; mic.hidden = false;
@@ -41,8 +55,11 @@ export function talkButton(mic, say, log) {
     ear = {}; mic.setAttribute('aria-pressed', true); mic.textContent = 'Asking…';
     try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); for (const t of s.getTracks()) t.stop(); } // this is what makes the browser ask
     catch (e) { rest(); return log(e.name === 'NotFoundError' ? 'No microphone found.' : 'The microphone is blocked here. Allow it in the browser’s site settings. The browser inside the Claude app never allows it: open this page in Chrome.'); }
-    ear = new Ear(); ear.lang = 'en-US'; ear.interimResults = false; mic.textContent = 'Listening…';
-    ear.onresult = e => say(e.results[0][0].transcript); ear.onend = rest;
+    ear = new Ear(); ear.lang = 'en-US'; ear.continuous = ear.interimResults = true; mic.textContent = 'Listening…';
+    // The browser reports half sentences while somebody speaks. They only fill the box; one request goes out after a pause.
+    const box = document.querySelector('#say'); let heard = '', quiet = 0;
+    ear.onresult = e => { heard = sentence([...e.results].map(r => r[0].transcript)); if (box) box.value = heard; clearTimeout(quiet); quiet = setTimeout(() => ear?.stop(), 1400); };
+    ear.onend = () => { clearTimeout(quiet); rest(); if (box) box.value = ''; if (heard) say(heard); };
     ear.onerror = e => { if (e.error !== 'aborted') log({ 'not-allowed': 'The microphone is blocked. Allow it for this page in the browser’s site settings.', network: 'This browser cannot turn speech into words. Open this page in Chrome or Safari to talk.', 'service-not-allowed': 'This browser cannot turn speech into words. Open this page in Chrome or Safari to talk.' }[e.error] ?? 'I did not catch that. Try again.'); };
     try { ear.start(); } catch { rest(); }
   };

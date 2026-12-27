@@ -29,7 +29,7 @@ button:hover{background:#431a27}form button{background:#a5203b;border-color:#a52
 <aside id="side" aria-label="Moves"><div id="ideas"></div><div id="moves"></div></aside></main>
 <script type="module">
 import { createBalletScreen } from './ballet-screen.js';
-import { chat, createVoice, drawButtons, talkButton } from './voice.js';
+import { chat, createVoice, drawButtons, offerTools, talkButton } from './voice.js';
 const voice = window.voice = createVoice();
 const $ = q => document.querySelector(q); if (new URLSearchParams(location.search).has('wall')) document.body.className = 'wall';
 const log = (a, b, kind) => chat($('#chat'), a, b, kind);
@@ -42,5 +42,5 @@ $('#sound').onclick = async () => { await voice.set(!voice.on); $('#sound').setA
 const fresh = new Set(), addIdeas = list => { for (const t of list ?? []) if (!fresh.has(t)) { fresh.add(t); const b = document.createElement('button'); b.type = 'button'; b.className = 'new'; b.textContent = t; b.onclick = () => say(t); $('#ideas').prepend(b); } while ($('#ideas').querySelectorAll('.new').length > 60) { const o = [...$('#ideas').querySelectorAll('.new')].at(-1); fresh.delete(o.textContent); o.remove(); } };
 function catchUp() { fetch('/status').then(r => r.json()).then(s => addIdeas(s.ideas)).catch(() => { }); } // ideas that came while this tab was hidden
 $('form').onsubmit = e => { e.preventDefault(); const t = $('#say').value.trim(); if (t) say(t); $('#say').value = ''; };
-drawButtons($('#moves'), say); talkButton($('#mic'), say, log);
+drawButtons($('#moves'), say); talkButton($('#mic'), say, log); offerTools(t => ballet.say(t), () => fetch('/status').then(r => r.json()));
 </script>
