@@ -30,6 +30,23 @@ export const BUTTONS = [
 export const WHO = ['Everyone', 'Duncan', 'David', 'Jero', 'Snowman']; // Duncan is the gold ballerina, David teal, Jero violet
 export const SOLO = ['spin', ['spin 5 times', 'spin five times'], 'jump', ['jump high', 'jump high'], 'backflip', 'front flip', 'kick', 'clap', 'wave', 'arms up', ['plié', 'plie'], ['arabesque', 'arabesque'], 'bow', 'curtsey', 'nod', ['shake head', 'shake your head'], 'shrug', 'blow a kiss', 'freeze', 'fall asleep', 'wake up', 'step left', 'step right', ['to the middle', 'go to the middle'], 'step forward', 'step back', 'moonwalk'];
 export const words = b => Array.isArray(b) ? b : [b, b];
+/** The Talk button: asks for the microphone, then the browser turns one sentence into text. Says what is wrong when it cannot. */
+export function talkButton(mic, say, log) {
+  const Ear = window.SpeechRecognition || window.webkitSpeechRecognition; mic.hidden = false;
+  let ear = null; const rest = () => { ear = null; mic.setAttribute('aria-pressed', false); mic.textContent = 'Talk'; };
+  mic.onclick = async () => {
+    if (ear) return ear.stop?.();
+    if (!isSecureContext || !navigator.mediaDevices) return log('Talking needs a secure page: use the https link, or this page on the Mac itself.');
+    if (!Ear) return log('This browser cannot turn speech into words. Open this page in Chrome or Safari to talk.');
+    ear = {}; mic.setAttribute('aria-pressed', true); mic.textContent = 'Asking…';
+    try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); for (const t of s.getTracks()) t.stop(); } // this is what makes the browser ask
+    catch (e) { rest(); return log(e.name === 'NotFoundError' ? 'No microphone found.' : 'The microphone is blocked here. Allow it in the browser’s site settings. The browser inside the Claude app never allows it: open this page in Chrome.'); }
+    ear = new Ear(); ear.lang = 'en-US'; ear.interimResults = false; mic.textContent = 'Listening…';
+    ear.onresult = e => say(e.results[0][0].transcript); ear.onend = rest;
+    ear.onerror = e => { if (e.error !== 'aborted') log({ 'not-allowed': 'The microphone is blocked. Allow it for this page in the browser’s site settings.', network: 'This browser cannot turn speech into words. Open this page in Chrome or Safari to talk.', 'service-not-allowed': 'This browser cannot turn speech into words. Open this page in Chrome or Safari to talk.' }[e.error] ?? 'I did not catch that. Try again.'); };
+    try { ear.start(); } catch { rest(); }
+  };
+}
 /** Adds a line to the chat, newest at the bottom. It stays where it is while somebody reads further up. */
 export function chat(list, text, more = '', kind = '') {
   const low = list.scrollHeight - list.scrollTop - list.clientHeight < 40, li = document.createElement('li'); li.className = kind; li.append(text);

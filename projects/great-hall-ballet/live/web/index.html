@@ -18,17 +18,18 @@ form{display:flex;gap:10px}
 input{flex:1;min-width:0;font:inherit;font-size:19px;padding:13px 16px;border-radius:10px;border:1px solid #6b3442;background:#1b0a10;color:inherit}
 button{font:inherit;border:1px solid #6b3442;background:#2a1018;color:inherit;border-radius:10px;padding:8px 14px;cursor:pointer}
 button:hover{background:#431a27}form button{background:#a5203b;border-color:#a5203b;padding:0 24px;font-weight:600}form button:hover{background:#c02a48}
+#mic[aria-pressed=true]{background:#e8a53b;color:#1b0a10}
 :focus-visible{outline:2px solid #e8a53b;outline-offset:2px}
 .wall{background:#000;cursor:none}.wall main{display:grid;grid-template-columns:1fr;place-content:center}.wall #stage{padding:0;width:min(100vw,232vh)}.wall #wall{border-radius:0;max-height:none}.wall form,.wall #side,.wall #chat,.wall #foot{display:none}
 </style>
 <main><section id="stage"><div id="wall"><div id="off">Waiting for the show…</div></div>
-<form><input id="say" maxlength="240" autocomplete="off" autofocus aria-label="Tell the dancers what to do" placeholder="Tell them what to do: jump up and balance on each other's heads"><button>Go</button></form>
+<form><input id="say" maxlength="240" autocomplete="off" autofocus aria-label="Tell the dancers what to do" placeholder="Tell them what to do: jump up and balance on each other's heads"><button type="button" id="mic" aria-pressed="false">Talk</button><button>Go</button></form>
 <ol id="chat" aria-label="Chat" aria-live="polite" tabindex="0"></ol>
 <div id="foot"><button type="button" id="sound" aria-pressed="false">Turn announcer on</button></div></section>
 <aside id="side" aria-label="Moves"><div id="ideas"></div><div id="moves"></div></aside></main>
 <script type="module">
 import { createBalletScreen } from './ballet-screen.js';
-import { chat, createVoice, drawButtons } from './voice.js';
+import { chat, createVoice, drawButtons, talkButton } from './voice.js';
 const voice = window.voice = createVoice();
 const $ = q => document.querySelector(q); if (new URLSearchParams(location.search).has('wall')) document.body.className = 'wall';
 const log = (a, b, kind) => chat($('#chat'), a, b, kind);
@@ -41,5 +42,5 @@ $('#sound').onclick = async () => { await voice.set(!voice.on); $('#sound').setA
 const fresh = new Set(), addIdeas = list => { for (const t of list ?? []) if (!fresh.has(t)) { fresh.add(t); const b = document.createElement('button'); b.type = 'button'; b.className = 'new'; b.textContent = t; b.onclick = () => say(t); $('#ideas').prepend(b); } while ($('#ideas').querySelectorAll('.new').length > 60) { const o = [...$('#ideas').querySelectorAll('.new')].at(-1); fresh.delete(o.textContent); o.remove(); } };
 function catchUp() { fetch('/status').then(r => r.json()).then(s => addIdeas(s.ideas)).catch(() => { }); } // ideas that came while this tab was hidden
 $('form').onsubmit = e => { e.preventDefault(); const t = $('#say').value.trim(); if (t) say(t); $('#say').value = ''; };
-drawButtons($('#moves'), say);
+drawButtons($('#moves'), say); talkButton($('#mic'), say, log);
 </script>

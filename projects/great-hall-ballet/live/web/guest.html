@@ -28,7 +28,7 @@ form button{background:#a5203b;border-color:#a5203b;font-weight:600}#mic[aria-pr
 <aside id="side" aria-label="Moves"><div id="ideas"></div><div id="moves"></div></aside></main>
 <script type="module">
 import { Room, RoomEvent } from './livekit-client.mjs';
-import { chat, createVoice, drawButtons } from './voice.js';
+import { chat, createVoice, drawButtons, talkButton } from './voice.js';
 const voice = window.voice = createVoice({ headers: () => ({ 'x-seat': seat }) });
 const $ = q => document.querySelector(q), room = window.room = new Room({ adaptiveStream: { pixelDensity: 'screen' } }), off = t => { $('#off').textContent = t; $('#off').style.display = t ? '' : 'none'; };
 const house = (g, w) => $('#house').textContent = `${g} watching${w ? `, ${w} waiting` : ''}${claude ? '. Claude is here: say “Claude, …” to talk to it' : ''}`; const log = (a, b, kind) => chat($('#chat'), a, b, kind); let claude = false, seats = 1, seat = '';
@@ -53,17 +53,14 @@ async function join() {
   catch (e) { off(`${e.message || 'No show right now'}. Trying again…`); setTimeout(join, 4000); }
 }
 room.on(RoomEvent.Reconnecting, () => off('Reconnecting…')).on(RoomEvent.Reconnected, () => off('')).on(RoomEvent.Disconnected, () => { off('The show has paused. Trying again…'); setTimeout(join, 3000); });
-const say = t => { if (room.state !== 'connected') return; log(`You: ${t}`, '', 'mine'); fetch('/ask', { method: 'POST', body: JSON.stringify({ seat, text: t }) }).then(async r => { if (!r.ok) throw new Error((await r.json()).error); }).catch(e => log(e.message)); };
+// Opened on the Mac that runs the show, this page is the host's: requests go to the control page's own address, which only this Mac can reach.
+let host = ''; if (['127.0.0.1', 'localhost'].includes(location.hostname)) { const at = `http://localhost:${location.port - 1}`; fetch(at + '/status').then(r => { if (r.ok) { host = at; log('You are the host here: every button works, at once.'); } }).catch(() => { }); }
+const order = t => { log(`You: ${t}`, '', 'mine'); fetch(host + '/say', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: t }) }).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error); if (j.reply) log(j.reply); }).catch(e => log(e.message)); };
+const say = t => { if (host) return order(t); if (room.state !== 'connected') return; log(`You: ${t}`, '', 'mine'); fetch('/ask', { method: 'POST', body: JSON.stringify({ seat, text: t }) }).then(async r => { if (!r.ok) throw new Error((await r.json()).error); }).catch(e => log(e.message)); };
 const fresh = new Set(), addIdeas = list => { for (const t of list ?? []) if (!fresh.has(t)) { fresh.add(t); const b = document.createElement('button'); b.type = 'button'; b.className = 'new'; b.textContent = t; b.onclick = () => say(t); $('#ideas').prepend(b); } while ($('#ideas').querySelectorAll('.new').length > 60) { const o = [...$('#ideas').querySelectorAll('.new')].at(-1); fresh.delete(o.textContent); o.remove(); } };
 $('#ask').onsubmit = e => { e.preventDefault(); const t = $('#say').value.trim(); if (t) say(t); $('#say').value = ''; };
 drawButtons($('#moves'), say);
-const Ear = window.SpeechRecognition || window.webkitSpeechRecognition; // the browser turns speech into text; it needs a secure page
-if (Ear && isSecureContext) {
-  const ear = new Ear(), mic = $('#mic'); mic.hidden = false; ear.lang = 'en-US'; ear.interimResults = false; let on = false;
-  ear.onresult = e => say(e.results[0][0].transcript); ear.onend = () => { on = false; mic.setAttribute('aria-pressed', false); mic.textContent = 'Talk'; };
-  ear.onerror = e => { if (e.error !== 'aborted') log(e.error === 'not-allowed' ? 'Allow the microphone to talk to them.' : 'I did not catch that. Try again.'); };
-  mic.onclick = () => { if (on) return ear.stop(); on = true; ear.start(); mic.setAttribute('aria-pressed', true); mic.textContent = 'Listening…'; };
-}
+talkButton($('#mic'), say, log);
 $('#sound').onclick = async () => { await voice.set(!voice.on); $('#sound').setAttribute('aria-pressed', voice.on); $('#sound').textContent = voice.on ? 'Turn sound off' : 'Turn sound on'; if (voice.on) voice.say(['welcome']); };
 join();
 </script>
