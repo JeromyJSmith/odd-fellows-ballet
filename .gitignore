@@ -21,3 +21,6 @@ projects/**/live/voice/*.mp3
 projects/**/live/.show.pid
 projects/**/live/ideas.json
 .env.*
+projects/**/live/moves/all.hpp
+.claude/worktrees/
+.claude/settings.local.json

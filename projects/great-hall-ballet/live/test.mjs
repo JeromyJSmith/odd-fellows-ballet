@@ -2,12 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync, mkdtempSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { existsSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { clean, direct, label, lines } from './director.mjs';
-const bin = join(dirname(fileURLToPath(import.meta.url)), process.env.LIVE_BIN || 'bin');
+import { EXTRA, clean, direct, label, lines } from './director.mjs';
+const bin = resolve(dirname(fileURLToPath(import.meta.url)), process.env.LIVE_BIN || 'bin'), pictures = existsSync(join(bin, 'live.metallib')); // the build for Linux has no picture
 const says = { // sentence: what the renderer is told
   'now I want the ballerinas to jump and balance on the other one\'s head so the other three stack high': ['stack 012'],
   'Stack three high': ['stack 012'], 'get down': ['unstack 012'], 'come down from there': ['unstack 012'],
@@ -49,7 +49,7 @@ test('the men can do it too', () => {
   const r = rows(trace('0 cast 012 set=men\n1 improv 0 on=0\n5 stack 012\n', 420)).at(-1), on = r.s.map(s => s[0]);
   assert.equal(on.filter(x => x >= 0).length, 2); for (const p of r.j) assert.ok(p.every(Number.isFinite));
 });
-test('long hair: the same cues draw the same picture', () => {
+test('long hair: the same cues draw the same picture', { skip: !pictures && 'needs a Mac' }, () => {
   const file = join(tmpdir(), `hair-${process.pid}.txt`); writeFileSync(file, '0 cast 012 set=men\n1 improv 0 on=0\n5 spin 1 times=3\n40 flip 1\n');
   const draw = () => execFileSync(join(bin, 'live'), ['406', '176', '--script', file, '121'], { env: { ...process.env, EVERY: '30' }, cwd: bin, maxBuffer: 1e8 });
   const a = draw(); assert.ok(a.length > 0); assert.ok(a.equals(draw()));
@@ -186,4 +186,46 @@ test('lights can be turned off again', () => {
   const say = s => lines(direct(s, { order: [1, 0, 2], levels: [0, 0, 0] }).cues);
   for (const s of ['turn off the disco lights', 'turn the disco off', 'Disco off', 'no more disco', 'stop the disco', 'disco lights off', 'Normal lights', 'turn off the blue light', 'no more red lights']) assert.deepEqual(say(s), ['light 012 color=white'], s);
   assert.deepEqual(say('turn on the disco lights'), ['light 012 color=disco']); assert.deepEqual(say('turn the lights blue'), ['light 012 color=blue']); assert.deepEqual(say('turn off the lights'), ['blackout 012']); assert.deepEqual(say('turn the lights back on'), ['bright 012']);
+});
+
+for (const m of EXTRA) test(`move ${m.verb}: understood, moves, stays on stage and keeps its feet up`, () => {
+  assert.match(m.verb, /^[a-z]+$/); assert.ok(m.brief && m.examples.length); const st = { order: [1, 0, 2], levels: [0, 0, 0] };
+  for (const e of m.examples) assert.deepEqual(direct(e, st).cues.map(c => c.verb), [m.verb], e);
+  for (const cues of [`5 ${m.verb} 012`, `5 ${m.verb} 0\n40 stop\n50 ${m.verb} 1`, `5 snowman 012\n800 ${m.verb} 012`, `5 pair 012\n300 ${m.verb} 012`, `5 stack 012\n300 ${m.verb} 012`]) {
+    const at = +cues.split('\n').at(-1).split(' ')[0], r = rows(trace(`0 cast 012 set=men\n1 improv 0 on=0\n${cues}\n`, at + 700)); let jolt = 0, low = 9, went = 0, where = '';
+    r.forEach((q, k) => { if (k < 2) return; for (const i of [0, 1, 2]) { const p = q.j[i * 11 + 1], o = r[k - 1].j[i * 11 + 1], d = Math.hypot(p[0] - o[0], p[1] - o[1], p[2] - o[2]); assert.ok(p.every(Number.isFinite)); if (d > jolt) { jolt = d; where = `frame ${k} dancer ${i}`; }
+      if (q.now.includes(m.verb)) { low = Math.min(low, q.j[i * 11 + 9][1], q.j[i * 11 + 10][1]); if (k > at) went = Math.max(went, ...q.j[i * 11 + 3].map((v, n) => Math.abs(v - r[at].j[i * 11 + 3][n])), ...q.j[i * 11 + 9].map((v, n) => Math.abs(v - r[at].j[i * 11 + 9][n]))); } } });
+    const end = r.at(-1); assert.ok(went > .05, `nothing moves: ${cues}`); assert.ok(jolt < .36, `jump of ${jolt} at ${where}: ${cues}`); assert.ok(low > .43, `foot at ${low}: ${cues}`);
+    assert.ok(!end.now.includes(m.verb), `never ends: ${cues}`); for (const i of [0, 1, 2]) assert.ok(Math.abs(end.j[i * 11][0]) < 2.6, `dancer ${i} left the stage: ${cues}`);
+  }
+});
+
+test('from the beginning: an empty stage, then they walk on when asked', () => {
+  const say = s => lines(direct(s, { order: [1, 0, 2], levels: [0, 0, 0] }).cues);
+  for (const s of ['Start the show from the beginning', 'start the show', 'start over', 'restart the show with an empty stage', 'back to the beginning']) assert.deepEqual(say(s), ['begin 012'], s);
+  for (const s of ['Clear the stage', 'empty stage', 'everybody leave the stage', 'everyone go off the stage']) assert.deepEqual(say(s), ['exit 012'], s);
+  assert.deepEqual(say('clear the snowman'), ['melt 012']); assert.deepEqual(say('start with a spin'), ['spin 012']);
+  const run = (cues, n) => rows(trace(`0 cast 012 set=men\n${cues}\n`, n)), away = q => [0, 1, 2].filter(i => q.j[i * 11][0] < -6), smooth = (r, what) => r.forEach((q, k) => { if (k > 1) for (const i of [0, 1, 2]) { const p = q.j[i * 11 + 1], o = r[k - 1].j[i * 11 + 1], d = Math.hypot(p[0] - o[0], p[1] - o[1], p[2] - o[2]); assert.ok(d < .36, `${what}: jump of ${d}, frame ${k} dancer ${i}`); } });
+  const opening = run('0 exit 012\n600 bow 012', 1000); assert.ok(opening.slice(1, 600).every(q => away(q).length === 3), 'the stage waits empty, also while improvising is on'); assert.equal(away(opening.at(-1)).length, 0); assert.ok(opening.some(q => q.now === 'bow')); smooth(opening, 'opening');
+  for (const before of ['', '5 snow 012\n6 piano 012\n7 pair 012\n', '5 stack 012\n', '5 snowman 012\n', '5 donkey 1\n', '5 cast 012 set=ballerinas\n', '5 exit 012\n']) for (const at of [90, 420]) {
+    const r = run(`${before}${at} begin 012`, at + 700); smooth(r, before + at); assert.equal(away(r.at(-1)).length, 3, `not empty: ${before}${at}`); }
+  for (const next of ['stack 012', 'cast 012 set=ballerinas', 'cast 1 set=other', 'donkey 1', 'pair 012', 'snowman 012', 'spin 0 & jump 12', 'spin 1']) { const r = run(`0 exit 012\n30 ${next}`, 1500); smooth(r, next); assert.equal(away(r.at(-1)).length, /^(cast|spin) 1/.test(next) ? 2 : 0, `wrong people outside: ${next}`); }
+});
+
+test('all six on stage: the men and the ballerinas together', () => {
+  const say = s => lines(direct(s, { order: [1, 0, 2], levels: [0, 0, 0] }).cues);
+  for (const s of ['bring all of the ballerinas and the men on stage', 'I want all of the ballerinas and the men to be on stage', 'Bring on both um the ballerinas and the men', 'bring out the men and the ballerinas', 'all the ballerinas and the men on stage', 'I want all six on stage', 'all six on stage', 'everyone on stage', 'Everybody on stage', 'bring everybody out', 'get everybody on the stage', 'men and women on stage together', 'can we have the ballerinas and the guys on stage at the same time']) assert.deepEqual(say(s), ['pair 012'], s);
+  assert.deepEqual(say('bring on the ballerinas'), ['cast 012 set=ballerinas']); assert.deepEqual(say('bring on the guys'), ['cast 012 set=men']); assert.deepEqual(say('everyone off the stage'), ['exit 012']); assert.deepEqual(say('Everyone spin'), ['spin 012']); assert.deepEqual(say('everybody jump on stage'), ['jump 012']);
+  for (const start of ['0 cast 012 set=men\n', '0 exit 012\n', '0 cast 012 set=ballerinas\n']) { // where everybody is: TRACE=2 has 'here' as the fourth number
+    const f = join(mkdtempSync(join(tmpdir(), 'six-')), 'cues'); writeFileSync(f, `${start}40 pair 012\n`);
+    const end = execFileSync(join(bin, 'live'), ['64', '64', '--script', f, '900'], { cwd: bin, env: { ...process.env, TRACE: '2' }, maxBuffer: 1 << 28 }).toString().trim().split('\n').at(-1).split('|').slice(1);
+    for (let i = 0; i < 6; i++) { assert.equal(end[66 + i].split(',')[3], '1', `${start} dancer ${i} is missing`); assert.ok(+end[i * 11].split(',')[0] > -2.6, `${start} dancer ${i} is still outside`); }
+  }
+});
+test('talking: half sentences become one request', async () => {
+  const { sentence, offerTools } = await import('./web/voice.js');
+  assert.equal(sentence(['Bring', 'Bring on', 'Bring on both ']), 'Bring on both'); assert.equal(sentence(['everybody spin', ' then bow']), 'everybody spin then bow'); assert.equal(sentence(['']), '');
+  const got = [], asked = [], tools = offerTools(async t => { asked.push(t); return { ok: true }; }, async () => ({ now: 'ready' }), { registerTool: t => got.push(t.name) });
+  assert.deepEqual(got, ['ballet_list_moves', 'ballet_get_stage', 'ballet_perform']); const run = (n, a) => tools.find(t => t.name === n).execute(a);
+  await run('ballet_perform', { text: 'Everybody on stage' }); assert.deepEqual(asked, ['Everybody on stage']); assert.ok((await run('ballet_perform', {})).isError); assert.match((await run('ballet_list_moves')).content[0].text, /Build a snowman/);
 });

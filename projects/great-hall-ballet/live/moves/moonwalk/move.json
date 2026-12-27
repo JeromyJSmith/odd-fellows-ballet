@@ -1,0 +1,6 @@
+{
+  "verb": "moonwalk",
+  "phrases": ["(?:do |does )?(?:the |a )?moon ?walk(?:s|ing)?"],
+  "examples": ["do the moonwalk", "moon walk across the stage"],
+  "brief": "glides backwards while seeming to walk forwards"
+}

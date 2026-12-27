@@ -16,6 +16,7 @@
 #define pi scene_pi
 #include "../src/39/theatre.hpp"
 #include "show.hpp"
+#include "trace.hpp"
 #undef pi
 #include "../src/39/metal/gpu.hpp"
 static void put(char type,const void*p,uint32_t n){
@@ -48,9 +49,7 @@ int main(int argc,char**argv){@autoreleasepool{
   for(int k=0;k<n;k++)@autoreleasepool{
    for(auto[a,b]=cues.equal_range(k);a!=b;a++)show->tell(a->second);
    show->step();
-   if(trace){printf("%d %s",k,show->now.empty()?"-":show->now.c_str());
-    int n_=atoi(trace)>1?6:3;for(int i=0;i<n_;i++){auto&q=show->p[i];for(V v:{q.mark,q.base,q.head,q.hand[0],q.hand[1],q.elbow[0],q.elbow[1],q.knee[0],q.knee[1],q.tip[0],q.tip[1]})printf("|%.4f,%.4f,%.4f",v.x,v.y,v.z);}
-    for(int i=0;i<n_;i++){auto&q=show->d[i];printf("|%d,%d,%.3f",q.on,int(q.air),q.spin);if(n_>3)printf(",%d,%d",int(show->here(i)),int(q.close));}printf("\n");}
+   if(trace)traceLine(*show,k,trace);
    else if(k%every==0){draw(k);if(fwrite(slot.out.contents,3,size_t(w)*h,stdout)!=size_t(w)*h)return 1;}
   }
   return 0;

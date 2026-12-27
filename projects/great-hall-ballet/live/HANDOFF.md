@@ -157,3 +157,15 @@ bash live/build.sh && node --test live/test.mjs
 ```
 
 The tests put the dancers through 5 minutes of random moves and check for jolts, collisions and feet through the floor.
+
+## 3D dancers on the lodge's stage: what to do next (27 December 2026)
+
+The approach holds. A WebAssembly build of the current `show.hpp` gave the same positions as the Mac build for 18,000 frames and 84 cues (moves of every kind). Three things need attention:
+
+1. **Rebuild `stage_wasm` now, and after every `live/update.sh`.** The present build is from 13:25 on 27 December, before the empty stage. It does not know `exit` or `begin`, so after "Start the show from the beginning" the 3D dancers and the video differ. Build the list of small moves first: `bash live/build.sh --moves`, then `build_stage_wasm.sh`. A page that is already open keeps its old build, so it must reload after an update.
+2. **`applyHistory` stops after 18,000 frames (10 minutes).** A visitor who joins later sees the rest played back about 20 times too fast, for minutes. Remove the cap: movement alone takes about 1 second per 18,000 frames. Replay in slices of about 5,000 frames, let the page draw between slices, and show the dancers only when they have caught up.
+3. **`history` and `frame` in `/join`, and the `cue` and `sync` messages, need a restart of the show.** `guests.mjs` and `server.mjs` are read only at the start.
+
+Test with a show that has run for more than 10 minutes, and with `exit`, `begin` and `moonwalk`.
+
+**WebMCP.** Both ballet pages now offer `ballet_list_moves`, `ballet_get_stage` and `ballet_perform` (`offerTools` in `web/voice.js`). Checked in Chrome 159 with `--enable-features=WebMCP,WebMCPTesting`. There, `modelContext.executeTool(tool, input)` takes the input itself, e.g. `{ text: 'Everyone spin' }`. `verify_live_stage.mjs` wraps it as `{ inputArguments: '{}' }`, which only works for tools without input: test `lodge_show_say` with a real text.
